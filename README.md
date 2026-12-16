@@ -29,7 +29,7 @@ Gatekeeper is a single AccessibilityService plus a dashboard activity, written i
 
 ## Install
 
-1. Build `Gatekeeper.apk` from source (see Build below), or install it from a published release when one is available (allow "Install unknown apps" if prompted).
+1. Download [`Gatekeeper.apk`](https://github.com/luckynyt95/Gatekeeper/releases/latest) from the latest release and install it (allow "Install unknown apps" if prompted), or build from source (see Build below).
 2. Open Gatekeeper and follow the setup guide to enable its Accessibility service. If the toggle is greyed out: Settings → Apps → Gatekeeper → ⋮ → "Allow restricted settings".
 3. Leave any "Shortcut" / accessibility-button toggle off; Gatekeeper does not use it.
 4. If the gate stops appearing, exempt Gatekeeper from battery optimization so the service is not killed in the background.
