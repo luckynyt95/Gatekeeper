@@ -1,94 +1,53 @@
-# Gatekeeper 1.6 — What are you here for?
+# Gatekeeper
 
-A doomscrolling guard + tracker for Instagram and YouTube.
-Every time you open either app, one question:
-**"What are you here for?"** Pick a reason, pick a time.
-Reels and Shorts only open when you honestly picked scrolling.
+Android app that gates Instagram and YouTube behind an intention-and-time prompt, blocks Reels/Shorts outside scrolling sessions, and enforces session and daily scrolling limits.
 
-![Gatekeeper logo](logo/gatekeeper-logo-1024.png)
+## Features
 
-## The rules (all of them)
+- Intention prompt on every opening: Message / Create / Just scrolling (YouTube: Watch specific / Learn / Just scrolling), each with a session length (5–45 min; scrolling 5–20 min).
+- Reels/Shorts blocked during non-scrolling sessions; profiles and channel pages remain browsable.
+- Whole app blocked for 45 minutes when any session ends. Instagram and YouTube are timed independently.
+- Daily scrolling limit per app: 0, 20 (default), or 30 minutes. Changes take effect immediately and cannot be changed again for 24 hours.
+- Session clock pauses while the app is in the background; remaining time is retained.
+- Usage tracking by intention, weekly totals, no-scrolling streak, and a shareable weekly report card.
+- No in-app disable switch. Android 8.0 (API 26) and later.
 
-- Every opening asks: **Message / Create** (YouTube:
-  **Watch specific / Learn**) or **Just scrolling** — and every
-  choice picks a time.
-- Message/Create (specific/learn): **5 / 10 / 15 / 20 / 30 /
-  45 minutes** (30 preselected). Scrolling: **5 / 10 / 15 /
-  20 minutes**.
-- Pick anything other than scrolling and **Reels/Shorts are
-  completely blocked** for that session. Profiles and channel
-  pages stay fully browsable — only the Reels/Shorts viewer
-  itself is blocked.
-- **When any session's time ends, the whole app is blocked for
-  45 minutes.** No entry during the block, no exceptions, no
-  emergency pass. It ends by itself; the next opening asks
-  again. Instagram and YouTube block independently.
-- **Daily scrolling limit, your choice per app: 0, 20 or
-  30 minutes** (default 20). Reaching it blocks Reels/Shorts
-  till midnight; 0 means scrolling is off. Once changed,
-  locked for 24 hours.
-- Leaving pauses the session clock; remaining time is
-  remembered. The block only starts when picked time actually
-  runs out. Daily counters reset at local midnight and survive
-  restarts.
-- There is **no in-app disable/pause switch**, by design.
-- Instagram and YouTube follow **identical rules** — only the
-  labels differ.
-- **No-scrolling streak:** consecutive days with zero
-  scrolling, per app. Scroll even a minute and it resets to 0.
-- **Tracker + weekly report card:** time by intention, weekly
-  comparison, and a shareable card of your week, made on the
-  phone from your real tracked numbers.
-- **Setup wizard** on first launch and a plain-words
-  **Privacy** page in the app. If the accessibility service is
-  off, the dashboard warns you with brand-specific fix steps.
+## How it works
+
+Gatekeeper is a single AccessibilityService plus a dashboard activity, written in pure Java with no AndroidX and no Gradle.
+
+- **Foreground detection.** Window-state events identify the foreground package. Because YouTube emits secondary player/PiP window events shortly after entry, dismissal decisions are arbitrated against `AccessibilityService.getWindows()`: an overlay is only dismissed when the window list confirms the guarded app is no longer the foreground application. A 1-second ticker performs the same check in reverse, recovering entry events that were dropped or coalesced.
+- **Reels/Shorts detection.** Inside Instagram and YouTube only, the service inspects the accessibility node tree's structure — view IDs (`flagReportViewIds`), class names, and selected-tab state. Viewer/player markers flag short-form playback; visible profile/channel surfaces suppress weaker grid and tab markers, so browsing profiles does not false-positive. Node text is never read (`getText()` is never called), and snapshots are discarded immediately after the check.
+- **Overlay.** The gate is a `TYPE_ACCESSIBILITY_OVERLAY` window sized to the exact system-bar insets, so it fills the usable screen while the status and navigation bars remain system-owned, visible, and functional. No `SYSTEM_ALERT_WINDOW` permission is required. A watchdog dismisses the overlay if the foreground app cannot be confirmed.
+- **Timers and state.** Session deadlines, block end times, daily counters, and streaks are persisted in `SharedPreferences` as wall-clock timestamps, so they survive process death and restarts. Daily counters reset at local midnight.
 
 ## Privacy
 
-Fully offline, **zero permissions** — not even INTERNET, and
-no display-over-apps permission. Gatekeeper checks screen
-structure inside Instagram/YouTube only to spot Reels/Shorts;
-it never reads messages or content, stores nothing about
-them, and sends nothing anywhere. Check the source yourself —
-that's the point of this repo.
-
-## Safety
-
-The gate fills the screen up to the system bars; navigation
-keys stay visible and work natively, like in any app. The
-overlay vanishes the moment anything else comes to the front,
-and a watchdog dismisses it if the foreground is ever
-unconfirmed. You can never get stuck. Android 8 (API 26) and up.
+- Zero permissions declared, including no `INTERNET`. The app is fully offline.
+- Screen structure is inspected only inside Instagram and YouTube, only to detect the Reels/Shorts viewer.
+- Message and content text is never read, stored, or transmitted. All data stays on the device.
 
 ## Install
 
-Download `Gatekeeper.apk` from the latest release, tap it,
-allow "Install unknown apps" if asked. Open Gatekeeper and
-follow the setup guide: enable it in Accessibility settings
-(greyed-out toggle: Settings → Apps → Gatekeeper → ⋮ →
-"Allow restricted settings"). Leave any **Shortcut** toggle
-OFF — it only adds a floating button you don't need.
-If the gate stops appearing, your phone is probably killing
-it in the background — allow background activity / don't
-optimize its battery and re-check the Accessibility toggle.
+1. Download `Gatekeeper.apk` from the [latest release](https://github.com/luckynyt95/Gatekeeper/releases) and install it (allow "Install unknown apps" if prompted).
+2. Open Gatekeeper and follow the setup guide to enable its Accessibility service. If the toggle is greyed out: Settings → Apps → Gatekeeper → ⋮ → "Allow restricted settings".
+3. Leave any "Shortcut" / accessibility-button toggle off; Gatekeeper does not use it.
+4. If the gate stops appearing, exempt Gatekeeper from battery optimization so the service is not killed in the background.
 
-Updates install over earlier versions (same signing key),
-keeping your settings and streaks.
+Updates install over earlier versions and retain settings and streaks.
 
-## Source & rebuild
+## Build
 
-Pure Java, no AndroidX, no Gradle. Source in `app/`.
-Rebuild with `./build.sh`; tests with `bash tests/run.sh`.
-PNG assets are stored base64-encoded under `assets-base64/`
-(the repo was uploaded through a text-only channel);
-`build.sh` restores them automatically before compiling.
-Requires JDK 17 and Android platform 34 / build-tools 34.0.0
-(`JAVA_HOME`, `ANDROID_HOME`). Release builds are signed with
-the maintainer's own keystore, kept outside this repo
-(`GATEKEEPER_KEYSTORE=/path/to/key`); updates must reuse that
-same key. A local build without one generates a throwaway
-debug key, which cannot update a release install.
-Never commit a keystore.
+Requirements: JDK 17, Android platform 34, build-tools 34.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, then:
+
+```sh
+./build.sh        # produces Gatekeeper.apk
+bash tests/run.sh # JVM unit tests
+```
+
+The build is a manual `aapt2 → javac → d8 → zipalign → apksigner` pipeline. PNG assets are stored base64-encoded under `assets-base64/`; `build.sh` restores them before compiling.
+
+Signing: set `GATEKEEPER_KEYSTORE` to your keystore path. Without it, a throwaway debug key is generated locally, which cannot update a release install. Release updates must be signed with the same key as the installed build. Never commit a keystore.
 
 ## Licence
 
