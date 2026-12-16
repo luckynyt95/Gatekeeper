@@ -268,36 +268,122 @@ final class Prefs {
         return false;
     }
 
-    /** Brand-specific keep-alive guidance, plain words. */
+    /**
+     * Brand-specific keep-alive guidance, plain words.
+     * Shown in the setup wizard (prevention) and on the
+     * dashboard if the service is off (rescue). Pass brand +
+     * manufacturer so sub-brands (Redmi, Poco, iQOO, Realme)
+     * get their own label and path.
+     */
     static String autostartGuidance(String manufacturer) {
         String m = manufacturer == null ? ""
                 : manufacturer.toLowerCase(Locale.US);
         if (m.contains("oppo") || m.contains("realme")
                 || m.contains("oneplus")) {
-            return "Oppo/ColorOS: Settings → Apps → Gatekeeper → "
-                    + "Battery usage → Allow background activity. "
-                    + "Also allow Auto-launch, and lock Gatekeeper "
-                    + "in Recents (swipe down on its card).";
+            String brand = m.contains("realme") ? "Realme"
+                    : m.contains("oneplus") ? "OnePlus" : "Oppo";
+            return "On your " + brand + ":\n"
+                    + "1. Settings \u2192 Apps \u2192 App management "
+                    + "\u2192 Gatekeeper \u2192 Battery usage \u2192 "
+                    + "turn ON \u201cAllow background activity\u201d "
+                    + "(and \u201cAllow foreground activity\u201d "
+                    + "if shown).\n"
+                    + "2. Settings \u2192 Apps \u2192 Auto launch "
+                    + "\u2192 turn ON Gatekeeper. (On some versions "
+                    + "Auto launch is on the Battery usage page "
+                    + "instead.)\n"
+                    + "3. Settings \u2192 Battery \u2192 Power "
+                    + "saving settings \u2192 turn OFF \u201cSleep "
+                    + "standby optimization\u201d, if shown.\n"
+                    + "4. Lock Gatekeeper in Recents: "
+                    + (brand.equals("OnePlus")
+                            ? "tap the \u22ee on its card \u2192 Lock."
+                            : "swipe down on its card.");
         }
         if (m.contains("xiaomi") || m.contains("redmi")
                 || m.contains("poco")) {
-            return "Xiaomi/MIUI: Settings → Apps → Gatekeeper → "
-                    + "Autostart ON, Battery saver → No restrictions. "
-                    + "Lock Gatekeeper in Recents too.";
+            String brand = m.contains("redmi") ? "Redmi"
+                    : m.contains("poco") ? "Poco" : "Xiaomi";
+            return "On your " + brand + " (HyperOS):\n"
+                    + "1. Settings \u2192 Apps \u2192 Manage apps "
+                    + "\u2192 Gatekeeper \u2192 Autostart \u2192 ON. "
+                    + "(If Autostart isn't there: Settings \u2192 "
+                    + "Apps \u2192 Permissions \u2192 Autostart "
+                    + "\u2192 Gatekeeper \u2192 ON.)\n"
+                    + "2. Same Gatekeeper page \u2192 Battery "
+                    + "(some versions: Power, or Battery saver) "
+                    + "\u2192 No restrictions.\n"
+                    + "3. Same page \u2192 turn OFF \u201cPause "
+                    + "app activity if unused\u201d, if shown.\n"
+                    + "4. Lock Gatekeeper in Recents: long-press "
+                    + "its card \u2192 tap the lock.";
         }
         if (m.contains("vivo") || m.contains("iqoo")) {
-            return "Vivo: Settings → Battery → Background power "
-                    + "consumption → Gatekeeper → Allow. Also allow "
-                    + "Auto-start for Gatekeeper.";
+            String brand = m.contains("iqoo") ? "iQOO" : "Vivo";
+            return "On your " + brand + ":\n"
+                    + "1. Settings \u2192 Battery \u2192 Background "
+                    + "power consumption management \u2192 Gatekeeper "
+                    + "\u2192 Don't restrict.\n"
+                    + "2. Settings \u2192 Apps \u2192 Special app "
+                    + "access \u2192 Autostart \u2192 turn ON "
+                    + "Gatekeeper.\n"
+                    + "3. Settings \u2192 Apps \u2192 Gatekeeper "
+                    + "\u2192 Battery \u2192 Unrestricted "
+                    + "(or Not optimised), if shown.\n"
+                    + "4. Lock Gatekeeper in Recents: swipe down "
+                    + "on its card.";
         }
         if (m.contains("samsung")) {
-            return "Samsung: Settings → Apps → Gatekeeper → Battery "
-                    + "→ Unrestricted. Remove Gatekeeper from "
-                    + "Sleeping apps if it is listed there.";
+            return "On your Samsung:\n"
+                    + "1. Settings \u2192 Apps \u2192 Gatekeeper "
+                    + "\u2192 Battery \u2192 Unrestricted.\n"
+                    + "2. Settings \u2192 Battery \u2192 Background "
+                    + "usage limits \u2192 remove Gatekeeper from "
+                    + "\u201cSleeping apps\u201d and \u201cDeep "
+                    + "sleeping apps\u201d if listed, then add it to "
+                    + "\u201cNever auto sleeping apps\u201d. "
+                    + "(Without this, the phone puts it back to "
+                    + "sleep in a few days.)\n"
+                    + "3. Settings \u2192 Apps \u2192 Gatekeeper "
+                    + "\u2192 turn OFF \u201cRemove permissions if "
+                    + "app is unused\u201d, if shown.";
         }
-        return "Allow background activity / auto-launch for "
-                + "Gatekeeper and don't battery-optimize it, then "
-                + "re-check the Accessibility toggle after a restart.";
+        if (m.contains("tecno") || m.contains("infinix")
+                || m.contains("itel") || m.contains("transsion")) {
+            String brand = m.contains("infinix") ? "Infinix"
+                    : m.contains("itel") ? "itel" : "Tecno";
+            return "On your " + brand + ":\n"
+                    + "1. Open Phone Master \u2192 Auto-start "
+                    + "management \u2192 turn ON Gatekeeper.\n"
+                    + "2. Settings \u2192 Apps \u2192 Gatekeeper "
+                    + "\u2192 Battery \u2192 Allow background "
+                    + "activity (or Unrestricted).\n"
+                    + "3. Turn OFF \u201cStop app when idle\u201d "
+                    + "for Gatekeeper, if shown.\n"
+                    + "4. Lock Gatekeeper in Recents: swipe down "
+                    + "on its card.";
+        }
+        if (m.contains("honor") || m.contains("huawei")) {
+            String brand = m.contains("huawei") ? "Huawei" : "Honor";
+            return "On your " + brand + ":\n"
+                    + "1. Settings \u2192 Apps \u2192 Gatekeeper "
+                    + "\u2192 Battery \u2192 App launch \u2192 "
+                    + "turn OFF \u201cManage automatically\u201d, "
+                    + "then turn ON Auto-launch, Secondary launch "
+                    + "and Run in background.\n"
+                    + "2. Lock Gatekeeper in Recents: swipe down "
+                    + "on its card.";
+        }
+        return "On your phone:\n"
+                + "1. Settings \u2192 Apps \u2192 Gatekeeper "
+                + "\u2192 Battery \u2192 Unrestricted.\n"
+                + "2. Same Gatekeeper page \u2192 turn OFF "
+                + "\u201cPause app activity if unused\u201d / "
+                + "\u201cRemove permissions if unused\u201d, "
+                + "if shown.\n"
+                + "3. If your phone has an Auto-start / "
+                + "Auto-launch list in Settings, turn ON "
+                + "Gatekeeper there too.";
     }
 
     /**

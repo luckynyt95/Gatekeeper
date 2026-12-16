@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------
-    // First-run setup wizard: 3 simple screens. Shown once on
+    // First-run setup wizard: 4 simple screens. Shown once on
     // first launch; reopenable from the dashboard ("Setup guide").
     // ------------------------------------------------------------------
     private View wizardView(int step) {
@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
         LinearLayout dots = new LinearLayout(this);
         dots.setOrientation(LinearLayout.HORIZONTAL);
         dots.setGravity(Gravity.CENTER);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             TextView d = Ui.text(this, "●", 13,
                     i == step ? Ui.PINK : Ui.CARD_LINE, false);
             d.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
@@ -174,21 +174,54 @@ public class MainActivity extends Activity {
                             + "No internet permission. Nothing leaves "
                             + "your phone. Everything is stored on the "
                             + "phone only."));
-        } else {
+        } else if (step == 2) {
             TextView big = Ui.text(this, "Turn it on", 26, Ui.TEXT, true);
             c.addView(big);
             wizardStatus = Ui.text(this, "", 17, Ui.TEXT, true);
             c.addView(wizardStatus, topMargin(12));
+            c.addView(bodyText(
+                    "1. Tap the button below. Find Gatekeeper under "
+                            + "\u201cInstalled apps\u201d (some phones "
+                            + "call it \u201cDownloaded services\u201d) "
+                            + "and switch it on.\n\n"
+                            + "Leave any \u201cShortcut\u201d / "
+                            + "accessibility button toggle OFF \u2014 "
+                            + "Gatekeeper doesn't need it; it only adds "
+                            + "a floating button.\n\n"
+                            + "2. If the switch is greyed out or shows "
+                            + "\u201cRestricted setting\u201d, this is "
+                            + "expected for apps installed outside the "
+                            + "Play Store. Return here, tap "
+                            + "\u201cOpen Gatekeeper app info\u201d "
+                            + "below \u2192 tap \u22ee (top right) "
+                            + "\u2192 \u201cAllow restricted "
+                            + "settings\u201d \u2192 confirm with PIN "
+                            + "or fingerprint. Then do step 1 again."));
             TextView open = bigButton("Open Accessibility settings");
             Ui.springy(open, v -> openAccessibilitySettings());
             c.addView(open, topMargin(14));
+            TextView info = bigButton("Open Gatekeeper app info");
+            Ui.springy(info, v -> openAppInfoSettings());
+            c.addView(info, topMargin(12));
             c.addView(bodyText(
-                    "Find Gatekeeper in the list and switch it on. "
-                            + "Leave any \"Shortcut\" / accessibility "
-                            + "button toggle OFF — Gatekeeper doesn't "
-                            + "need it; it only adds a floating button. "
-                            + "Then come back here — this screen checks "
+                    "Then come back here \u2014 this screen checks "
                             + "by itself."));
+        } else {
+            TextView big = Ui.text(this, "Keep Gatekeeper running",
+                    26, Ui.TEXT, true);
+            c.addView(big);
+            wizardStatus = Ui.text(this, "", 17, Ui.TEXT, true);
+            c.addView(wizardStatus, topMargin(12));
+            c.addView(bodyText(
+                    "Some phones close background apps to save "
+                            + "battery, which would stop the gate from "
+                            + "appearing. Complete these steps once:\n\n"
+                            + Prefs.autostartGuidance(
+                                    Build.BRAND + " "
+                                            + Build.MANUFACTURER)));
+            TextView info = bigButton("Open Gatekeeper app info");
+            Ui.springy(info, v -> openAppInfoSettings());
+            c.addView(info, topMargin(14));
             // Demo preview of the gate.
             LinearLayout demo = new LinearLayout(this);
             demo.setOrientation(LinearLayout.VERTICAL);
@@ -205,7 +238,9 @@ public class MainActivity extends Activity {
             Ui.center(q);
             demo.addView(q, topMargin(8));
             TextView opts = Ui.text(this,
-                    "💬 Message   ·   🎨 Create   ·   🌀 Scrolling",
+                    "\uD83D\uDCAC Message   \u00B7   "
+                            + "\uD83C\uDFA8 Create   \u00B7   "
+                            + "\uD83C\uDF00 Scrolling",
                     15, Ui.TEXT, true);
             Ui.center(opts);
             demo.addView(opts, topMargin(8));
@@ -237,9 +272,9 @@ public class MainActivity extends Activity {
             row.addView(back, Ui.lp(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
-        TextView next = bigButton(step < 2 ? "Next" : "Done");
+        TextView next = bigButton(step < 3 ? "Next" : "Done");
         Ui.springy(next, v -> {
-            if (step < 2) {
+            if (step < 3) {
                 showWizard(step + 1);
             } else {
                 prefs.setWizardDone();
@@ -469,6 +504,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openAppInfoSettings() {
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            Toast.makeText(this,
+                    "Open Settings \u2192 Apps \u2192 Gatekeeper "
+                            + "manually",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void openGuardedApp(int app) {
         Intent launch = getPackageManager()
                 .getLaunchIntentForPackage(Prefs.APP_PACKAGES[app]);
@@ -514,7 +562,9 @@ public class MainActivity extends Activity {
                             : "")
                             + "Tap below and switch Gatekeeper on in "
                             + "Accessibility. "
-                            + Prefs.autostartGuidance(Build.MANUFACTURER)
+                            + Prefs.autostartGuidance(
+                                    Build.BRAND + " "
+                                            + Build.MANUFACTURER)
                             + " (Gatekeeper can only check this when "
                             + "you open it — a switched-off service "
                             + "can't watch itself.)");
