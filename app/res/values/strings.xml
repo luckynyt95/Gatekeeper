@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gatekeeper</string>
+    <string name="service_label">Gatekeeper — Instagram &amp; YouTube gate</string>
+    <string name="service_desc">Asks What are you here for? when you open Instagram or YouTube, and you pick a time for every choice. When that time ends, the whole app is blocked for 45 minutes. Reels/Shorts only if you pick scrolling: 5-20 minutes, with a daily limit you choose (0, 20 or 30 minutes; once changed, locked for 24 hours). Gatekeeper checks screen structure inside Instagram/YouTube only to spot Reels/Shorts — never reads messages or content, stores nothing, and has no internet.</string>
+</resources>

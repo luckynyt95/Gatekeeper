@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Gatekeeper watches which app is in front, and — inside Instagram
+  and YouTube ONLY — checks screen STRUCTURE (view IDs, class names,
+  short-form content descriptions; never text, messages, or content)
+  to tell whether the Reels/Shorts viewer is open. The snapshot is
+  checked and discarded immediately; nothing is stored or sent
+  anywhere, and the app has no INTERNET permission. Other apps'
+  screens are never inspected.
+
+  packageNames is intentionally NOT restricted to the two guarded
+  apps (com.instagram.android, com.google.android.youtube): to only
+  show overlays while the guarded app is actually in front — and to
+  dismiss them the instant anything else is — the service must also
+  see when a *different* app comes to the front or is interacted
+  with. flagRequestFilterKeyEvents lets the service handle BACK
+  while its (non-focusable) overlay is up, so system navigation
+  buttons always keep working. flagRetrieveInteractiveWindows +
+  canRetrieveWindowContent enable the structure check above.
+  flagReportViewIds is essential: without it view IDs are
+  always null and Reels/Shorts detection is blind.
+
+  flagRequestAccessibilityButton is DELIBERATELY ABSENT (1.6):
+  Gatekeeper never requests an accessibility button / floating
+  shortcut. The "Shortcut" row some OEM settings show for every
+  accessibility service is system UI; leave it OFF — it only
+  adds a useless floating button. GateService also clears the
+  flag at runtime in onServiceConnected.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewClicked|typeViewScrolled|typeViewSelected"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="0"
+    android:accessibilityFlags="flagRequestFilterKeyEvents|flagRetrieveInteractiveWindows|flagReportViewIds"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/service_desc" />

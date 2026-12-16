@@ -1,0 +1,10 @@
+# Signing keys — NEVER commit
+*.keystore
+*.jks
+# Build outputs
+build/
+tests/classes/
+*.apk
+*.idsig
+# Local junk
+.DS_Store

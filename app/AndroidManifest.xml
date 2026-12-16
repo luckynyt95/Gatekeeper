@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ronnie.gatekeeper"
+    android:versionCode="31"
+    android:versionName="1.6">
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="34" />
+
+    <!-- Android 11+ package visibility: declare the two guarded
+         packages so getLaunchIntentForPackage (dashboard "test it"
+         buttons) can see them. This is not a permission. -->
+    <queries>
+        <package android:name="com.instagram.android" />
+        <package android:name="com.google.android.youtube" />
+    </queries>
+
+    <!-- Deliberately NO <uses-permission> at all.
+         In particular: no INTERNET permission. The app is fully offline.
+         The accessibility overlay (TYPE_ACCESSIBILITY_OVERLAY) needs no
+         SYSTEM_ALERT_WINDOW permission either. -->
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".GateService"
+            android:label="@string/service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_config" />
+        </service>
+
+
+        <!-- Serves only the weekly report card PNG from cache so
+             it can be shared with zero permissions. -->
+        <provider
+            android:name=".ReportProvider"
+            android:authorities="com.ronnie.gatekeeper.fileprovider"
+            android:exported="true"
+            android:grantUriPermissions="true" />
+
+    </application>
+</manifest>

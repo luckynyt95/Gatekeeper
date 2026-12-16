@@ -1,0 +1,146 @@
+package com.ronnie.gatekeeper;
+
+/**
+ * Pure, Android-free safety logic for the gate/block overlay.
+ *
+ * Ronnie's hard requirement: NO trapped situation, ever — system
+ * navigation buttons must always work, and the overlay must never
+ * sit on the home screen. Every decision here fails in the DISMISS
+ * direction: when in doubt, the overlay goes away. The block/session
+ * state is untouched by dismissal; re-opening the guarded app simply
+ * re-shows the gate/block.
+ *
+ * Kept free of Android APIs so the JVM test suite can exercise the
+ * exact production logic (bounds math, watchdog, escape corners).
+ */
+final class OverlaySafety {
+    private OverlaySafety() {}
+
+    /** Watchdog cadence while the service is alive. */
+    static final long WATCHDOG_INTERVAL_MS = 500;
+
+    /**
+     * If the overlay has been up this long with no interaction and no
+     * confirming foreground event, foreground is unconfirmed: dismiss.
+     * (While a user legitimately stares at the block countdown, no
+     * accessibility events fire at all, so a shorter staleness window
+     * would make the block screen impossible. 60s + native nav
+     * buttons + BACK + the corner escape hatch means a trapped
+     * overlay cannot persist: worst case it self-dismisses in a
+     * minute, and every exit works instantly before that.)
+     */
+    static final long AUTO_DISMISS_MS = 60_000;
+
+    /** Hold a corner this long to escape the overlay. */
+    static final long ESCAPE_LONG_PRESS_MS = 2_000;
+
+    /** Corner escape zone size, dp (any of the four corners). */
+    static final int ESCAPE_CORNER_DP = 80;
+
+    static final int KEEP = 0;
+    static final int DISMISS_WRONG_FOREGROUND = 1;
+    static final int DISMISS_STALE = 2;
+
+    /**
+     * Watchdog decision, evaluated every WATCHDOG_INTERVAL_MS.
+     *
+     * @param overlayUp          an overlay is currently attached
+     * @param foregroundMatches  last-known foreground package is the
+     *                           overlay's guarded app
+     * @param nowMs              current time
+     * @param shownAtMs          when this overlay was shown
+     * @param lastConfirmAtMs    last event confirming the guarded app
+     *                           is really in front (window-state,
+     *                           click, or scroll from that app)
+     * @param lastInteractionMs  last touch on the overlay itself
+     */
+    static int watchdogDecision(boolean overlayUp,
+                                boolean foregroundMatches,
+                                long nowMs,
+                                long shownAtMs,
+                                long lastConfirmAtMs,
+                                long lastInteractionMs) {
+        if (!overlayUp) return KEEP;
+        // Known to be over the wrong app / launcher / recents: gone now.
+        if (!foregroundMatches) return DISMISS_WRONG_FOREGROUND;
+        long lastProof = Math.max(shownAtMs,
+                Math.max(lastConfirmAtMs, lastInteractionMs));
+        if (nowMs - lastProof >= AUTO_DISMISS_MS) return DISMISS_STALE;
+        return KEEP;
+    }
+
+    /** True if (x, y) is inside any corner escape zone. */
+    static boolean isEscapeCorner(float x, float y,
+                                  int width, int height, int cornerPx) {
+        if (width <= 0 || height <= 0 || cornerPx <= 0) return false;
+        boolean left = x <= cornerPx;
+        boolean right = x >= width - cornerPx;
+        boolean top = y <= cornerPx;
+        boolean bottom = y >= height - cornerPx;
+        return (left || right) && (top || bottom);
+    }
+
+    /**
+     * Overlay window bounds (1.4): the whole screen EXACTLY up
+     * to the real system bar edges, like a normal app window
+     * (Instagram). Insets are used as reported — no minimum
+     * strips are added beyond them. The earlier usable gap
+     * came from minimum 48/24dp strips larger than the real
+     * nav area, which exposed the guarded app beneath; with
+     * exact insets there is no exposed strip at all: the gate
+     * reaches the nav bar edge, and the nav bar area itself
+     * stays system-owned, so nav keys are visible and work
+     * natively. Zero insets (bars hidden) = truly full screen;
+     * swiping reveals the bars over it natively.
+     *
+     * Only nonsense is corrected: negative insets become 0,
+     * and insets are clamped so a positive-size window always
+     * remains inside the screen.
+     *
+     * @return {x, y, width, height}
+     */
+    static int[] computeBounds(int screenW, int screenH,
+                               int insetLeft, int insetTop,
+                               int insetRight, int insetBottom) {
+        int w = Math.max(1, screenW);
+        int h = Math.max(1, screenH);
+        int left = clamp(insetLeft, 0, w - 1);
+        int top = clamp(insetTop, 0, h - 1);
+        int right = clamp(insetRight, 0, w - 1 - left);
+        int bottom = clamp(insetBottom, 0, h - 1 - top);
+        return new int[]{left, top, w - left - right, h - top - bottom};
+    }
+
+    /**
+     * True screen size for bounds math (1.6 coverage accuracy).
+     * getMaximumWindowMetrics() bounds can already exclude the
+     * system bars on some OEM builds; subtracting the bar insets
+     * from such bounds a second time leaves a sliver of the
+     * guarded app showing inside the allowed area (Ronnie's
+     * screenshot). Cross-check against the real display size
+     * and use the larger matching-orientation dimensions, so
+     * insets are subtracted exactly once, from the real screen.
+     * A real size in the opposite orientation (stale rotation)
+     * is ignored.
+     *
+     * @return {screenW, screenH}
+     */
+    static int[] resolveScreenSize(int boundsW, int boundsH,
+                                   int realW, int realH) {
+        if (boundsW <= 0 || boundsH <= 0) {
+            return new int[]{Math.max(0, realW), Math.max(0, realH)};
+        }
+        boolean boundsLandscape = boundsW > boundsH;
+        boolean realLandscape = realW > realH;
+        if (realW <= 0 || realH <= 0
+                || boundsLandscape != realLandscape) {
+            return new int[]{boundsW, boundsH};
+        }
+        return new int[]{Math.max(boundsW, realW),
+                Math.max(boundsH, realH)};
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(v, Math.max(lo, hi)));
+    }
+}

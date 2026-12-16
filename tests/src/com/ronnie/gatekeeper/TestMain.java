@@ -1,0 +1,1651 @@
+package com.ronnie.gatekeeper;
+
+import android.content.Context;
+import java.util.Calendar;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * JVM tests of the real Prefs state machine with a fake clock.
+ * A fresh Prefs over the same backing map = process restart / phone
+ * restart (only persisted state survives).
+ *
+ * Rules: gate asks every opening and every choice is timed.
+ * When ANY picked time runs out, the WHOLE app is blocked for
+ * 45 minutes (v4.3); no entry during the block, then gate again.
+ * The daily scrolling cap, once chosen, locks for 24 hours.
+ * Message/create (YT: specific/learn): 5/10/15/20/30/45 min
+ * (30 preselected). Scrolling: 5/10/15/20 min; daily cap
+ * (default 20, choice 0/20/30)
+ * blocks Reels/Shorts till midnight. Leaving pauses any session
+ * clock. Apps independent. No in-app disable/pause switch.
+ */
+public class TestMain {
+    static int passed = 0, failed = 0;
+    static final long MIN = 60_000L, SEC = 1000L, HOUR = 60 * MIN;
+    static final int IG = Prefs.APP_INSTAGRAM, YT = Prefs.APP_YOUTUBE;
+
+    static void check(String name, boolean cond) {
+        if (cond) { passed++; System.out.println("PASS  " + name); }
+        else { failed++; System.out.println("FAIL  " + name); }
+    }
+    static void eq(String name, long got, long want) {
+        check(name + " [got=" + got + " want=" + want + "]", got == want);
+    }
+    static long at(int y, int mo, int d, int h, int mi) {
+        Calendar c = Calendar.getInstance();
+        c.set(y, mo - 1, d, h, mi, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        return c.getTimeInMillis();
+    }
+    static ShortFormDetector.Node node(String id, String cls, String desc,
+                                       ShortFormDetector.Node... kids) {
+        ShortFormDetector.Node n = new ShortFormDetector.Node(id, cls, desc);
+        for (ShortFormDetector.Node k : kids) n.add(k);
+        return n;
+    }
+    static ShortFormDetector.Node pad(ShortFormDetector.Node root) {
+        for (int i = 0; i < 25; i++) {
+            root.add(node("com.example:id/filler_" + i,
+                    "android.widget.TextView", ""));
+        }
+        return root;
+    }
+
+    public static void main(String[] args) {
+        long t0 = at(2026, 12, 14, 10, 0);
+
+        // ---- 1. Chips are exactly 5/10/15/20
+        {
+            eq("four chips", Prefs.SESSION_OPTIONS_MIN.length, 4);
+            eq("chip 5", Prefs.SESSION_OPTIONS_MIN[0], 5);
+            eq("chip 10", Prefs.SESSION_OPTIONS_MIN[1], 10);
+            eq("chip 15", Prefs.SESSION_OPTIONS_MIN[2], 15);
+            eq("chip 20", Prefs.SESSION_OPTIONS_MIN[3], 20);
+            eq("six real-reason chips", Prefs.REAL_SESSION_OPTIONS_MIN.length, 6);
+            eq("real chip 5", Prefs.REAL_SESSION_OPTIONS_MIN[0], 5);
+            eq("real chip 30", Prefs.REAL_SESSION_OPTIONS_MIN[4], 30);
+            eq("real chip 45", Prefs.REAL_SESSION_OPTIONS_MIN[5], 45);
+            eq("v4.3 whole-app block is 45 min", Prefs.APP_BLOCK_MIN, 45);
+        }
+
+        // ---- 2. Any real-reason expiry -> whole-app 45m block
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            eq("fresh FREE", p.reconcileState(IG, t0), Prefs.STATE_FREE);
+            check("zero time refused for message",
+                    !p.startSession(IG, Prefs.INTENT_FIRST, 0, t0));
+            check("message 10 starts",
+                    p.startSession(IG, Prefs.INTENT_FIRST, 10, t0));
+            eq("message planned 10", p.sessionPlannedMin(IG), 10);
+            eq("message still in session at 9m",
+                    p.reconcileState(IG, t0 + 9 * MIN), Prefs.STATE_SESSION);
+            eq("message remaining 1m",
+                    p.sessionRemainingMs(IG, t0 + 9 * MIN), MIN);
+            eq("message time up -> BLOCKED",
+                    p.reconcileState(IG, t0 + 10 * MIN), Prefs.STATE_BLOCKED);
+            eq("whole-app block 45m",
+                    p.appBlockRemainingMs(IG, t0 + 10 * MIN), 45 * MIN);
+            check("no message entry during block",
+                    !p.startSession(IG, Prefs.INTENT_FIRST, 10,
+                            t0 + 20 * MIN));
+            check("no create entry during block",
+                    !p.startSession(IG, Prefs.INTENT_SECOND, 10,
+                            t0 + 20 * MIN));
+            check("no scrolling entry during block",
+                    !p.startSession(IG, Prefs.INTENT_SCROLL, 5,
+                            t0 + 20 * MIN));
+            eq("maxSession zero during block",
+                    p.maxSessionMs(IG, Prefs.INTENT_FIRST, t0 + 20 * MIN), 0);
+            check("still blocked at old 30m mark",
+                    p.appBlockActive(IG, t0 + 40 * MIN));
+            eq("block ends by itself -> FREE",
+                    p.reconcileState(IG, t0 + 55 * MIN), Prefs.STATE_FREE);
+            eq("no scrolling counted", p.scrollUsedTodayMs(IG, t0), 0);
+            check("create 45 starts after block",
+                    p.startSession(IG, Prefs.INTENT_SECOND, 45,
+                            t0 + 55 * MIN));
+            eq("create time up -> BLOCKED",
+                    p.reconcileState(IG, t0 + 100 * MIN), Prefs.STATE_BLOCKED);
+            eq("block ends again -> FREE",
+                    p.reconcileState(IG, t0 + 145 * MIN), Prefs.STATE_FREE);
+            eq("maxSession real reason 45m",
+                    p.maxSessionMs(IG, Prefs.INTENT_FIRST, t0 + 145 * MIN),
+                    45 * MIN);
+            check("real session clamps to 45",
+                    p.startSession(IG, Prefs.INTENT_FIRST, 120,
+                            t0 + 145 * MIN)
+                            && p.sessionPlannedMin(IG) == 45);
+        }
+
+        // ---- 3. Scrolling cycle: pick -> time up -> 45 block -> again
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            check("scroll 10 starts",
+                    p.startSession(IG, Prefs.INTENT_SCROLL, 10, t0));
+            eq("planned 10", p.sessionPlannedMin(IG), 10);
+            eq("time up -> BLOCKED", p.reconcileState(IG, t0 + 10 * MIN),
+                    Prefs.STATE_BLOCKED);
+            eq("block 45m", p.appBlockRemainingMs(IG, t0 + 10 * MIN),
+                    45 * MIN);
+            check("still blocked at old 15m mark",
+                    p.appBlockActive(IG, t0 + 25 * MIN));
+            check("scrolling refused during block",
+                    !p.startSession(IG, Prefs.INTENT_SCROLL, 5, t0 + 12 * MIN));
+            check("messaging refused during whole-app block",
+                    !p.startSession(IG, Prefs.INTENT_FIRST, 10, t0 + 12 * MIN));
+            eq("block served -> FREE",
+                    p.reconcileState(IG, t0 + 55 * MIN), Prefs.STATE_FREE);
+            check("scrolling back after block",
+                    p.startSession(IG, Prefs.INTENT_SCROLL, 5, t0 + 55 * MIN));
+            eq("second session time up -> BLOCKED",
+                    p.reconcileState(IG, t0 + 60 * MIN), Prefs.STATE_BLOCKED);
+            eq("second block 45m",
+                    p.appBlockRemainingMs(IG, t0 + 60 * MIN), 45 * MIN);
+            eq("scrolling counted 15m", p.scrollUsedTodayMs(IG, t0), 15 * MIN);
+        }
+
+        // ---- 4. Scrolling clamped to 20 and to remaining daily budget
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            check("scroll start ok",
+                    p.startSession(IG, Prefs.INTENT_SCROLL, 45, t0));
+            eq("clamped 20m", p.sessionPlannedMin(IG), 20);
+            eq("maxSession scroll 20m",
+                    p.maxSessionMs(YT, Prefs.INTENT_SCROLL, t0), 20 * MIN);
+        }
+
+        // ---- 5. 30 min/day cap: whole block, then Reels day-block
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.setScrollCapMin(IG, 30, t0); // default is 20 (v4.5)
+            long t = t0;
+            // 20 + 45m whole-app block + 10 = 30 scrolling exactly.
+            p.startSession(IG, Prefs.INTENT_SCROLL, 20, t);
+            eq("first scroll expiry -> BLOCKED",
+                    p.reconcileState(IG, t + 20 * MIN), Prefs.STATE_BLOCKED);
+            t += 65 * MIN;
+            check("scroll 10 after block",
+                    p.startSession(IG, Prefs.INTENT_SCROLL, 10, t));
+            eq("cap session time up -> BLOCKED",
+                    p.reconcileState(IG, t + 10 * MIN), Prefs.STATE_BLOCKED);
+            check("cap reached", p.scrollCapReached(IG, t + 10 * MIN));
+            check("whole-app block still imposed at cap",
+                    p.appBlockActive(IG, t + 10 * MIN));
+            check("no entry at all during cap block",
+                    !p.startSession(IG, Prefs.INTENT_FIRST, 10, t + 20 * MIN));
+            eq("cap block ends -> FREE (gate returns)",
+                    p.reconcileState(IG, t + 55 * MIN), Prefs.STATE_FREE);
+            check("scrolling refused rest of day",
+                    !p.startSession(IG, Prefs.INTENT_SCROLL, 5, t + 3 * HOUR));
+            check("messaging choosable after block at cap",
+                    p.startSession(IG, Prefs.INTENT_FIRST, 10, t + 3 * HOUR));
+            eq("messaging at cap expiry -> BLOCKED",
+                    p.reconcileState(IG, t + 3 * HOUR + 10 * MIN),
+                    Prefs.STATE_BLOCKED);
+            eq("messaging block ends -> FREE",
+                    p.reconcileState(IG, t + 3 * HOUR + 55 * MIN),
+                    Prefs.STATE_FREE);
+            check("creating choosable after block at cap",
+                    p.startSession(IG, Prefs.INTENT_SECOND, 15, t + 4 * HOUR));
+            // Next day: fresh scrolling budget (session may be paused
+            // from yesterday; starting scrolling replaces it in test).
+            long tomorrow = at(2026, 12, 15, 9, 0);
+            check("scrolling back tomorrow",
+                    !p.scrollCapReached(IG, tomorrow)
+                            && p.startSession(IG, Prefs.INTENT_SCROLL, 5,
+                                    tomorrow));
+        }
+
+        // ---- 6. Leaving pauses scrolling; remaining remembered
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.startSession(IG, Prefs.INTENT_SCROLL, 10, t0);
+            eq("leave after 4m: SESSION",
+                    p.pauseSession(IG, t0 + 4 * MIN), Prefs.STATE_SESSION);
+            eq("remaining 6m remembered",
+                    p.sessionRemainingMs(IG, t0 + 4 * MIN), 6 * MIN);
+            check("no block for leaving early",
+                    !p.appBlockActive(IG, t0 + 4 * MIN));
+            eq("away 3h: still SESSION, remaining intact",
+                    p.sessionRemainingMs(IG, t0 + 3 * HOUR), 6 * MIN);
+            long back = t0 + 3 * HOUR;
+            p.resumeSession(IG, back);
+            eq("final 6m -> BLOCKED",
+                    p.reconcileState(IG, back + 6 * MIN), Prefs.STATE_BLOCKED);
+            check("block imposed", p.appBlockActive(IG, back + 6 * MIN));
+            eq("scrolling counted 10m", p.scrollUsedTodayMs(IG, t0), 10 * MIN);
+        }
+
+        // ---- 7. No real-reason daily cap: 6h messaging + blocks
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            long t = t0;
+            for (int i = 0; i < 8; i++) {
+                check("message 45m round " + i + " starts",
+                        p.startSession(IG, Prefs.INTENT_FIRST, 45, t));
+                eq("round " + i + " time up -> BLOCKED",
+                        p.reconcileState(IG, t + 45 * MIN),
+                        Prefs.STATE_BLOCKED);
+                check("round " + i + " block imposed",
+                        p.appBlockActive(IG, t + 45 * MIN));
+                eq("round " + i + " block ends -> FREE",
+                        p.reconcileState(IG, t + 90 * MIN), Prefs.STATE_FREE);
+                t += 90 * MIN;
+            }
+            eq("6h messaging tracked", p.trackedMs(
+                    Prefs.dayKeyForMs(t0), IG, Prefs.INTENT_FIRST), 6 * HOUR);
+            eq("messaging never counts toward scrolling cap",
+                    p.scrollUsedTodayMs(IG, t0), 0);
+            check("scrolling still available after 6h messaging",
+                    p.startSession(IG, Prefs.INTENT_SCROLL, 20, t));
+        }
+
+        // ---- 8. YouTube mirror: same block, independent
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            check("YT scroll 15 starts",
+                    p.startSession(YT, Prefs.INTENT_SCROLL, 15, t0));
+            eq("YT time up -> BLOCKED",
+                    p.reconcileState(YT, t0 + 15 * MIN), Prefs.STATE_BLOCKED);
+            check("YouTube whole-app blocked",
+                    p.appBlockActive(YT, t0 + 15 * MIN));
+            check("IG unaffected by YT block",
+                    p.startSession(IG, Prefs.INTENT_SCROLL, 5, t0 + 15 * MIN));
+            p.pauseSession(IG, t0 + 16 * MIN);
+            check("YT specific refused during whole-app block",
+                    !p.startSession(YT, Prefs.INTENT_FIRST, 30, t0 + 16 * MIN));
+            eq("YT block ends -> FREE",
+                    p.reconcileState(YT, t0 + 60 * MIN), Prefs.STATE_FREE);
+            check("YT specific 30 starts after block",
+                    p.startSession(YT, Prefs.INTENT_FIRST, 30, t0 + 60 * MIN));
+            eq("YT specific time up -> BLOCKED",
+                    p.reconcileState(YT, t0 + 90 * MIN), Prefs.STATE_BLOCKED);
+            eq("YT second block ends -> FREE",
+                    p.reconcileState(YT, t0 + 135 * MIN), Prefs.STATE_FREE);
+            check("YT learn starts after block",
+                    p.startSession(YT, Prefs.INTENT_SECOND, 15,
+                            t0 + 135 * MIN));
+        }
+
+        // ---- 9. Persistence across restart (block + counter + session)
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.startSession(IG, Prefs.INTENT_SCROLL, 10, t0);
+            p.reconcileState(IG, t0 + 10 * MIN); // block starts
+            Prefs p2 = new Prefs(new Context(disk)); // restart
+            eq("block state survives restart",
+                    p2.reconcileState(IG, t0 + 12 * MIN), Prefs.STATE_BLOCKED);
+            check("block survives restart",
+                    p2.appBlockActive(IG, t0 + 12 * MIN));
+            eq("counter survives restart",
+                    p2.scrollUsedTodayMs(IG, t0), 10 * MIN);
+            check("no entry after restart during block",
+                    !p2.startSession(IG, Prefs.INTENT_FIRST, 5, t0 + 12 * MIN));
+            // Paused scrolling session survives restart.
+            Map<String, Object> disk2 = new HashMap<>();
+            Prefs q = new Prefs(new Context(disk2));
+            q.startSession(YT, Prefs.INTENT_SCROLL, 15, t0);
+            q.pauseSession(YT, t0 + 5 * MIN);
+            Prefs q2 = new Prefs(new Context(disk2));
+            eq("paused remaining survives restart",
+                    q2.sessionRemainingMs(YT, t0 + HOUR), 10 * MIN);
+            check("paused session imposed no block",
+                    !q2.appBlockActive(YT, t0 + HOUR));
+        }
+
+        // ---- 10. Block elapsed while off; cap across midnight accrual
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.startSession(IG, Prefs.INTENT_SCROLL, 5, t0);
+            // Phone off past session end + block: nothing to enforce.
+            eq("late discovery -> FREE",
+                    p.reconcileState(IG, t0 + 2 * HOUR), Prefs.STATE_FREE);
+            check("no stale block", !p.appBlockActive(IG, t0 + 2 * HOUR));
+            check("scrolling available", p.startSession(
+                    IG, Prefs.INTENT_SCROLL, 5, t0 + 2 * HOUR));
+            // Session crossing midnight accrues to both days.
+            Map<String, Object> disk2 = new HashMap<>();
+            Prefs q = new Prefs(new Context(disk2));
+            long late = at(2026, 12, 14, 23, 55);
+            q.startSession(IG, Prefs.INTENT_SCROLL, 10, late);
+            eq("midnight expiry -> BLOCKED",
+                    q.reconcileState(IG, late + 10 * MIN),
+                    Prefs.STATE_BLOCKED);
+            eq("5m counted day 1", q.scrollUsedMs("2026-12-14", IG), 5 * MIN);
+            eq("5m counted day 2", q.scrollUsedMs("2026-12-15", IG), 5 * MIN);
+        }
+
+        // ---- 11. Last choice (per family) + stats; no disable switch
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            eq("IG real-reason default pick 30",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 30);
+            eq("IG create default pick 30",
+                    p.lastMinutes(IG, Prefs.INTENT_SECOND), 30);
+            eq("YT real-reason default pick 30",
+                    p.lastMinutes(YT, Prefs.INTENT_FIRST), 30);
+            eq("YT learn default pick 30",
+                    p.lastMinutes(YT, Prefs.INTENT_SECOND), 30);
+            p.recordLastChoice(IG, Prefs.INTENT_SCROLL, 15);
+            eq("last intention", p.lastIntention(IG), Prefs.INTENT_SCROLL);
+            eq("last scrolling minutes", p.lastMinutes(IG), 15);
+            p.recordLastChoice(IG, Prefs.INTENT_SCROLL, 45);
+            eq("scrolling minutes clamped to chip world",
+                    p.lastMinutes(IG), 20);
+            p.recordLastChoice(IG, Prefs.INTENT_FIRST, 45);
+            eq("last real minutes 45",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 45);
+            eq("real pick does not disturb scrolling pick",
+                    p.lastMinutes(IG), 20);
+            p.recordLastChoice(YT, Prefs.INTENT_SECOND, 30);
+            eq("YT last real minutes 30",
+                    p.lastMinutes(YT, Prefs.INTENT_SECOND), 30);
+            p.recordOpen(IG, Prefs.INTENT_SCROLL);
+            p.recordResisted(IG);
+            // recordOpen/recordResisted stamp the real today.
+            eq("opens counted", p.opens(Prefs.todayKey(), IG), 1);
+            eq("resisted counted", p.resisted(Prefs.todayKey(), IG), 1);
+        }
+
+        // ---- symmetric: any intention expiry blocks, both apps
+        for (int app : new int[]{IG, YT}) {
+            String tag = app == IG ? "IG" : "YT";
+            for (int intention : new int[]{Prefs.INTENT_FIRST,
+                    Prefs.INTENT_SECOND, Prefs.INTENT_SCROLL}) {
+                Map<String, Object> disk = new HashMap<>();
+                Prefs p = new Prefs(new Context(disk));
+                check(tag + " intention " + intention + " starts",
+                        p.startSession(app, intention, 5, t0));
+                eq(tag + " intention " + intention + " expiry -> BLOCKED",
+                        p.reconcileState(app, t0 + 5 * MIN),
+                        Prefs.STATE_BLOCKED);
+                eq(tag + " intention " + intention + " block 45m",
+                        p.appBlockRemainingMs(app, t0 + 5 * MIN), 45 * MIN);
+                check(tag + " intention " + intention
+                                + " no entry during block",
+                        !p.startSession(app, Prefs.INTENT_FIRST, 5,
+                                t0 + 10 * MIN));
+                eq(tag + " intention " + intention + " block ends",
+                        p.reconcileState(app, t0 + 50 * MIN),
+                        Prefs.STATE_FREE);
+            }
+
+            // Leaving pauses a real-reason clock; remaining kept.
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            check(tag + " real 20 starts",
+                    p.startSession(app, Prefs.INTENT_FIRST, 20, t0));
+            eq(tag + " real leave after 7m: SESSION (paused)",
+                    p.pauseSession(app, t0 + 7 * MIN), Prefs.STATE_SESSION);
+            check(tag + " leaving early imposes no block",
+                    !p.appBlockActive(app, t0 + 7 * MIN));
+            eq(tag + " real remaining 13m remembered",
+                    p.sessionRemainingMs(app, t0 + 3 * HOUR), 13 * MIN);
+            Prefs p2 = new Prefs(new Context(disk)); // restart
+            eq(tag + " real remaining survives restart",
+                    p2.sessionRemainingMs(app, t0 + 4 * HOUR), 13 * MIN);
+            long back = t0 + 4 * HOUR;
+            p2.resumeSession(app, back);
+            eq(tag + " real final 13m -> BLOCKED",
+                    p2.reconcileState(app, back + 13 * MIN),
+                    Prefs.STATE_BLOCKED);
+            check(tag + " real expiry imposes whole-app block",
+                    p2.appBlockActive(app, back + 13 * MIN));
+            eq(tag + " real time tracked 20m", p2.trackedMs(
+                    Prefs.dayKeyForMs(t0), app, Prefs.INTENT_FIRST),
+                    20 * MIN);
+            eq(tag + " real time not scrolling cap", p2.scrollUsedMs(
+                    Prefs.dayKeyForMs(t0), app), 0);
+            check(tag + " real refused during block",
+                    !p2.startSession(app, Prefs.INTENT_SECOND, 45,
+                            back + 13 * MIN));
+            eq(tag + " real block ends -> FREE",
+                    p2.reconcileState(app, back + 58 * MIN),
+                    Prefs.STATE_FREE);
+            check(tag + " real choose again 45 after block",
+                    p2.startSession(app, Prefs.INTENT_SECOND, 45,
+                            back + 58 * MIN));
+            eq(tag + " real second expiry -> BLOCKED",
+                    p2.reconcileState(app, back + 103 * MIN),
+                    Prefs.STATE_BLOCKED);
+        }
+
+        // ---- migrations: old paused gate, untimed session, old rest
+        {
+            Map<String, Object> disk = new HashMap<>();
+            disk.put("v33_migrated", true);
+            disk.put("gate_on", false);
+            disk.put("state_ig_session_active", true);
+            disk.put("state_ig_session_intention", Prefs.INTENT_FIRST);
+            disk.put("state_ig_session_planned_min", 0);
+            disk.put("state_ig_session_remaining_ms", 0L);
+            disk.put("state_ig_session_running_since", t0);
+            Prefs p = new Prefs(new Context(disk));
+            check("migration drops old gate_on key",
+                    !disk.containsKey("gate_on"));
+            eq("migration gives live real session a clock",
+                    p.sessionRemainingMs(IG, t0), 30 * MIN);
+            eq("migrated real session expiry -> BLOCKED",
+                    p.reconcileState(IG, t0 + 30 * MIN),
+                    Prefs.STATE_BLOCKED);
+            eq("migration preselects real-reason 30",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 30);
+
+            // v3.7 Reels-only rest becomes whole-app block on update.
+            Map<String, Object> disk2 = new HashMap<>();
+            long until = System.currentTimeMillis() + 12 * MIN;
+            disk2.put("v33_migrated", true);
+            disk2.put("v36_migrated", true);
+            disk2.put("v37_migrated", true);
+            disk2.put("state_yt_scroll_rest_until", until);
+            Prefs q = new Prefs(new Context(disk2));
+            check("migration converts old rest to whole-app block",
+                    q.appBlockActive(YT, System.currentTimeMillis()));
+            check("migration removes old rest key",
+                    !disk2.containsKey("state_yt_scroll_rest_until"));
+            eq("migrated block state",
+                    q.reconcileState(YT, System.currentTimeMillis()),
+                    Prefs.STATE_BLOCKED);
+        }
+
+        // ---- 16. Overlay safety: exact-inset bounds (1.4),
+        // watchdog, escape corners. The window fills the
+        // whole screen exactly up to the real system bar
+        // edges — no minimum strips beyond the reported
+        // insets, so there is no exposed strip of the guarded
+        // app to tap through, and the nav bar area stays
+        // system-owned (nav keys visible, work natively).
+        {
+            // Portrait 3-button: status 80, nav 132.
+            int[] b = OverlaySafety.computeBounds(1080, 2400,
+                    0, 80, 0, 132);
+            eq("3-button: x at edge", b[0], 0);
+            eq("3-button: y below status bar", b[1], 80);
+            eq("3-button: full width", b[2], 1080);
+            eq("3-button: reaches nav bar edge exactly",
+                    b[1] + b[3], 2400 - 132);
+            // Gesture nav: small inset used as-is, NOT raised
+            // to a minimum (that was the usable gap).
+            b = OverlaySafety.computeBounds(1080, 2400,
+                    0, 80, 0, 30);
+            eq("gesture: tiny inset exact, no minimum added",
+                    b[1] + b[3], 2400 - 30);
+            // Hidden bars: zero insets = truly full screen.
+            b = OverlaySafety.computeBounds(1080, 2400,
+                    0, 0, 0, 0);
+            eq("hidden bars: full screen x/y", b[0] + b[1], 0);
+            eq("hidden bars: full width", b[2], 1080);
+            eq("hidden bars: full height", b[3], 2400);
+            // Landscape side nav bars, right and left.
+            b = OverlaySafety.computeBounds(2400, 1080,
+                    0, 66, 132, 0);
+            eq("landscape right nav: reaches bar edge",
+                    b[0] + b[2], 2400 - 132);
+            eq("landscape right nav: x at edge", b[0], 0);
+            b = OverlaySafety.computeBounds(2400, 1080,
+                    132, 66, 0, 0);
+            eq("landscape left nav: x past bar", b[0], 132);
+            eq("landscape left nav: reaches right edge",
+                    b[0] + b[2], 2400);
+            // Cutout + bars combined, all exact.
+            b = OverlaySafety.computeBounds(1080, 2400,
+                    40, 90, 40, 132);
+            eq("cutout: x exact", b[0], 40);
+            eq("cutout: width exact", b[2], 1080 - 80);
+            eq("cutout: bottom exact", b[1] + b[3], 2400 - 132);
+            // Negative insets never pull window off-screen.
+            b = OverlaySafety.computeBounds(1080, 2400,
+                    -50, -50, -50, -50);
+            eq("negative insets: full screen", b[2] + b[3],
+                    1080 + 2400);
+            // Absurd insets clamp to a positive window inside
+            // the screen, never negative size / off-screen.
+            b = OverlaySafety.computeBounds(1080, 2400,
+                    900, 2000, 900, 2000);
+            check("absurd insets: positive size",
+                    b[2] >= 1 && b[3] >= 1);
+            check("absurd insets: inside screen",
+                    b[0] >= 0 && b[1] >= 0
+                            && b[0] + b[2] <= 1080
+                            && b[1] + b[3] <= 2400);
+
+            // Invariant sweep: for any sane insets the window
+            // edges land EXACTLY on the inset edges — no
+            // exposed strip, no overlap into the bars.
+            int[] insetVals = {0, 10, 30, 66, 80, 132, 200};
+            boolean sweepOk = true;
+            for (int it : insetVals) for (int ib : insetVals)
+                for (int il : insetVals) for (int ir : insetVals) {
+                    int[] sb = OverlaySafety.computeBounds(
+                            1080, 2400, il, it, ir, ib);
+                    if (sb[0] != il || sb[1] != it
+                            || sb[0] + sb[2] != 1080 - ir
+                            || sb[1] + sb[3] != 2400 - ib) {
+                        sweepOk = false;
+                    }
+                }
+            check("inset sweep: edges exact, no exposed strip",
+                    sweepOk);
+
+            // 1.6 coverage accuracy: maximum-metrics bounds
+            // that already exclude the bars must not have the
+            // insets subtracted twice (sliver of the guarded
+            // app inside the allowed area).
+            int[] sz = OverlaySafety.resolveScreenSize(
+                    720, 1420, 720, 1604);
+            eq("resolve: real height wins over bar-less bounds",
+                    sz[1], 1604);
+            eq("resolve: width unchanged", sz[0], 720);
+            sz = OverlaySafety.resolveScreenSize(720, 1604, 720, 1604);
+            eq("resolve: equal sizes kept", sz[0] + sz[1], 720 + 1604);
+            sz = OverlaySafety.resolveScreenSize(1604, 720, 720, 1604);
+            eq("resolve: stale-rotation real size ignored",
+                    sz[0] + sz[1], 1604 + 720);
+            sz = OverlaySafety.resolveScreenSize(0, 0, 720, 1604);
+            eq("resolve: no bounds falls back to real",
+                    sz[0] + sz[1], 720 + 1604);
+            sz = OverlaySafety.resolveScreenSize(720, 1604, 0, 0);
+            eq("resolve: no real size keeps bounds",
+                    sz[0] + sz[1], 720 + 1604);
+            // End-to-end on Ronnie's screenshot geometry:
+            // 720x1604, status 82, nav 89 (scaled px). Window
+            // must span exactly between the bar edges.
+            b = OverlaySafety.computeBounds(720, 1604, 0, 82, 0, 89);
+            eq("screenshot: top at status edge", b[1], 82);
+            eq("screenshot: bottom at nav edge", b[1] + b[3], 1604 - 89);
+            eq("screenshot: full width", b[2], 720);
+
+            // Watchdog decisions.
+            long shown = t0;
+            eq("watchdog: no overlay -> keep",
+                    OverlaySafety.watchdogDecision(false, false, t0,
+                            shown, shown, shown), OverlaySafety.KEEP);
+            eq("watchdog: wrong foreground -> dismiss now",
+                    OverlaySafety.watchdogDecision(true, false, t0 + SEC,
+                            shown, shown, shown),
+                    OverlaySafety.DISMISS_WRONG_FOREGROUND);
+            eq("watchdog: fresh overlay -> keep",
+                    OverlaySafety.watchdogDecision(true, true, t0 + 30 * SEC,
+                            shown, shown, shown), OverlaySafety.KEEP);
+            eq("watchdog: 59s idle -> keep",
+                    OverlaySafety.watchdogDecision(true, true, t0 + 59 * SEC,
+                            shown, shown, shown), OverlaySafety.KEEP);
+            eq("watchdog: 60s no proof -> stale dismiss",
+                    OverlaySafety.watchdogDecision(true, true, t0 + 60 * SEC,
+                            shown, shown, shown),
+                    OverlaySafety.DISMISS_STALE);
+            eq("watchdog: interaction resets stale clock",
+                    OverlaySafety.watchdogDecision(true, true, t0 + 90 * SEC,
+                            shown, shown, t0 + 50 * SEC), OverlaySafety.KEEP);
+            eq("watchdog: confirm event resets stale clock",
+                    OverlaySafety.watchdogDecision(true, true, t0 + 90 * SEC,
+                            shown, t0 + 50 * SEC, shown), OverlaySafety.KEEP);
+            eq("watchdog: stale again 60s after last proof",
+                    OverlaySafety.watchdogDecision(true, true, t0 + 110 * SEC,
+                            shown, t0 + 50 * SEC, shown),
+                    OverlaySafety.DISMISS_STALE);
+            eq("watchdog cadence 500ms",
+                    OverlaySafety.WATCHDOG_INTERVAL_MS, 500);
+            eq("escape long-press 2s",
+                    OverlaySafety.ESCAPE_LONG_PRESS_MS, 2_000);
+
+            // Escape corners: all four, not the middle/edges.
+            int W = 1080, H = 2000, C = 220;
+            check("escape corner TL", OverlaySafety.isEscapeCorner(10, 10, W, H, C));
+            check("escape corner TR", OverlaySafety.isEscapeCorner(W - 10, 10, W, H, C));
+            check("escape corner BL", OverlaySafety.isEscapeCorner(10, H - 10, W, H, C));
+            check("escape corner BR",
+                    OverlaySafety.isEscapeCorner(W - 10, H - 10, W, H, C));
+            check("center is not escape",
+                    !OverlaySafety.isEscapeCorner(W / 2, H / 2, W, H, C));
+            check("top edge middle is not escape",
+                    !OverlaySafety.isEscapeCorner(W / 2, 10, W, H, C));
+            check("left edge middle is not escape",
+                    !OverlaySafety.isEscapeCorner(10, H / 2, W, H, C));
+            check("zero size never escape",
+                    !OverlaySafety.isEscapeCorner(0, 0, 0, 0, C));
+        }
+
+        // ---- v3.2: Reels/Shorts structure detection (fake trees)
+        {
+            // Instagram feed: Reels nav tab + tray must NOT flag.
+            ShortFormDetector.Node feed = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/feed_timeline", "", "",
+                            node("com.instagram.android:id/clips_tray", "", "",
+                                    node("com.instagram.android:id/clips_thumbnail", "", ""),
+                                    node("com.instagram.android:id/clips_title", "", ""),
+                                    node("com.instagram.android:id/clips_author", "", ""))),
+                    node("com.instagram.android:id/tab_bar", "", "",
+                            node("", "", "Reels"))));
+            eq("IG feed with Reels tray/tab not flagged",
+                    ShortFormDetector.scan(IG, feed), 0);
+
+            // Instagram post: no short-form markers.
+            ShortFormDetector.Node post = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/media_image", "", ""),
+                    node("com.instagram.android:id/caption_text", "", ""),
+                    node("com.instagram.android:id/like_button", "", "")));
+            eq("IG post not flagged", ShortFormDetector.scan(IG, post), 0);
+
+            // Reels viewer: strong ID flags immediately.
+            ShortFormDetector.Node reels = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/clips_viewer_view_pager", "", "")));
+            eq("IG Reels viewer flagged",
+                    ShortFormDetector.scan(IG, reels), 1);
+
+            // Reels viewer variant: 4+ distinct medium clips_* IDs.
+            ShortFormDetector.Node reels2 = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/clips_container", "", ""),
+                    node("com.instagram.android:id/clips_overlay", "", ""),
+                    node("com.instagram.android:id/clips_controls", "", ""),
+                    node("com.instagram.android:id/clips_progress", "", "")));
+            eq("IG Reels medium markers flagged",
+                    ShortFormDetector.scan(IG, reels2), 1);
+
+            // YouTube home: Shorts shelf + nav tab must NOT flag.
+            ShortFormDetector.Node ytHome = pad(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/shorts_shelf", "", "",
+                            node("com.google.android.youtube:id/shorts_thumbnail", "", ""),
+                            node("com.google.android.youtube:id/shorts_title", "", "")),
+                    node("com.google.android.youtube:id/bottom_bar", "", "",
+                            node("", "", "Shorts"))));
+            eq("YT home Shorts shelf/tab not flagged",
+                    ShortFormDetector.scan(YT, ytHome), 0);
+
+            // YouTube watch page with Shorts shelf: not flagged.
+            ShortFormDetector.Node ytWatch = pad(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/watch_player", "", ""),
+                    node("com.google.android.youtube:id/shorts_shelf", "", "",
+                            node("com.google.android.youtube:id/shorts_thumbnail", "", ""))));
+            eq("YT watch page not flagged",
+                    ShortFormDetector.scan(YT, ytWatch), 0);
+
+            // Shorts player: strong ID flags.
+            ShortFormDetector.Node shorts = pad(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/shorts_player", "", "")));
+            eq("YT Shorts player flagged",
+                    ShortFormDetector.scan(YT, shorts), 1);
+
+            // Tiny/loading tree: inconclusive, keep prior belief.
+            eq("tiny tree inconclusive",
+                    ShortFormDetector.scan(IG, node("", "FrameLayout", "")), -1);
+            eq("null tree inconclusive", ShortFormDetector.scan(YT, null), -1);
+        }
+
+        // ---- v3.5: visibility, tab-selected, stories, real IDs
+        {
+            java.util.function.Function<ShortFormDetector.Node, ShortFormDetector.Node> pad2 = TestMain::pad;
+            // Invisible kept-alive Reels fragment in feed/DMs: NO flag.
+            ShortFormDetector.Node hidden = pad2.apply(node("", "FrameLayout", "",
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/clips_viewer_view_pager",
+                            "", "", false, false)));
+            eq("IG invisible Reels fragment not flagged",
+                    ShortFormDetector.scan(IG, hidden), 0);
+
+            // Stories viewer (reel_viewer_*) must NEVER flag.
+            ShortFormDetector.Node story = pad2.apply(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/reel_viewer_container", "", ""),
+                    node("com.instagram.android:id/reel_viewer_progress", "", ""),
+                    node("com.instagram.android:id/reel_viewer_media", "", ""),
+                    node("com.instagram.android:id/reel_viewer_caption", "", "")));
+            eq("IG Stories not flagged", ShortFormDetector.scan(IG, story), 0);
+
+            // Reels tab selected = in Reels; unselected = not.
+            ShortFormDetector.Node tabSel = pad2.apply(node("", "FrameLayout", "",
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/clips_tab", "", "Reels",
+                            true, true)));
+            eq("IG Reels tab selected flagged",
+                    ShortFormDetector.scan(IG, tabSel), 1);
+            ShortFormDetector.Node tabUnsel = pad2.apply(node("", "FrameLayout", "",
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/clips_tab", "", "Reels",
+                            true, false)));
+            eq("IG Reels tab unselected not flagged",
+                    ShortFormDetector.scan(IG, tabUnsel), 0);
+
+            // Real viewer container IDs from blocker research.
+            for (String id : new String[]{"clips_video_container",
+                    "clips_swipe_refresh_container", "clip_viewer_view_pager",
+                    "reels_viewer_root", "clips_viewer_media_container"}) {
+                ShortFormDetector.Node t = pad2.apply(node("", "FrameLayout", "",
+                        node("com.instagram.android:id/" + id, "", "")));
+                eq("IG viewer id " + id + " flagged",
+                        ShortFormDetector.scan(IG, t), 1);
+            }
+
+            // Medium: 3 distinct visible clips_* outside trays flags.
+            ShortFormDetector.Node med3 = pad2.apply(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/clips_container", "", ""),
+                    node("com.instagram.android:id/clips_overlay", "", ""),
+                    node("com.instagram.android:id/clips_controls", "", "")));
+            eq("IG 3 medium markers flagged",
+                    ShortFormDetector.scan(IG, med3), 1);
+
+            // Messages/DM screen: no markers, not flagged.
+            ShortFormDetector.Node dm = pad2.apply(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/direct_inbox", "", ""),
+                    node("com.instagram.android:id/message_text", "", ""),
+                    node("com.instagram.android:id/clips_tab", "", "Reels")));
+            eq("IG DMs not flagged", ShortFormDetector.scan(IG, dm), 0);
+
+            // YouTube: real Shorts container ID flags.
+            ShortFormDetector.Node ytShorts = pad2.apply(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/reel_player_page_container", "", "")));
+            eq("YT reel_player_page_container flagged",
+                    ShortFormDetector.scan(YT, ytShorts), 1);
+            ShortFormDetector.Node ytCell = pad2.apply(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/shorts_video_cell", "", "")));
+            eq("YT shorts_video_cell flagged",
+                    ShortFormDetector.scan(YT, ytCell), 1);
+
+            // YouTube Shorts tab selected flags; unselected does not.
+            ShortFormDetector.Node ytTabSel = pad2.apply(node("", "FrameLayout", "",
+                    new ShortFormDetector.Node(
+                            "com.google.android.youtube:id/shorts_pivot_tab",
+                            "", "Shorts", true, true)));
+            eq("YT Shorts tab selected flagged",
+                    ShortFormDetector.scan(YT, ytTabSel), 1);
+            ShortFormDetector.Node ytTabUnsel = pad2.apply(node("", "FrameLayout", "",
+                    new ShortFormDetector.Node(
+                            "com.google.android.youtube:id/shorts_pivot_tab",
+                            "", "Shorts", true, false)));
+            eq("YT Shorts tab unselected not flagged",
+                    ShortFormDetector.scan(YT, ytTabUnsel), 0);
+
+            // Invisible Shorts player kept alive on watch page: no flag.
+            ShortFormDetector.Node ytHidden = pad2.apply(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/watch_player", "", ""),
+                    new ShortFormDetector.Node(
+                            "com.google.android.youtube:id/reel_player_page_container",
+                            "", "", false, false)));
+            eq("YT invisible Shorts fragment not flagged",
+                    ShortFormDetector.scan(YT, ytHidden), 0);
+        }
+
+
+
+        // ---- v3.4 tracker: symmetric IG + YT coverage
+        // 2026-12-14 is a Monday; week = Dec 14..20, last = Dec 7..13.
+        for (int app : new int[]{IG, YT}) {
+            String tag = app == IG ? "IG" : "YT";
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
+
+            // Real-reason time tracked; timed, leaving pauses.
+            long mon = at(2026, 12, 14, 10, 0);
+            check(tag + " track: first intention starts",
+                    p.startSession(app, Prefs.INTENT_FIRST, 45, mon));
+            p.reconcileState(app, mon + 25 * MIN); // checkpoint
+            eq(tag + " track: 25m first intention",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
+                    25 * MIN);
+            p.pauseSession(app, mon + 40 * MIN);
+            eq(tag + " track: 40m after leaving",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
+                    40 * MIN);
+            eq(tag + " track: no scrolling from real reason",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_SCROLL), 0);
+
+            // Second intention tracked separately.
+            p.startSession(app, Prefs.INTENT_SECOND, 15, mon + HOUR);
+            p.pauseSession(app, mon + HOUR + 15 * MIN);
+            eq(tag + " track: 15m second intention",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_SECOND),
+                    15 * MIN);
+
+            // Scrolling tracked + blocks counted; cap day counted.
+            long t = mon + 2 * HOUR;
+            p.startSession(app, Prefs.INTENT_SCROLL, 20, t);
+            p.reconcileState(app, t + 20 * MIN); // whole-app block 1
+            eq(tag + " track: 20m scrolling",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_SCROLL),
+                    20 * MIN);
+            // Second-intention expiry and scrolling expiry both block.
+            eq(tag + " track: 2 blocks counted",
+                    p.blocks("2026-12-14", app), 2);
+            t += 65 * MIN;
+            p.startSession(app, Prefs.INTENT_SCROLL, 10, t);
+            p.reconcileState(app, t + 10 * MIN); // cap reached
+            eq(tag + " track: 30m scrolling total",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_SCROLL),
+                    30 * MIN);
+            check(tag + " track: cap day counted",
+                    p.capReachedDay("2026-12-14", app));
+            eq(tag + " track: day total 85m",
+                    p.dayTotalMs("2026-12-14", app), 85 * MIN);
+            eq(tag + " track: other app untouched",
+                    p.dayTotalMs("2026-12-14", 1 - app), 0);
+
+            // Persistence across restart.
+            Prefs p2 = new Prefs(new Context(disk));
+            eq(tag + " track: survives restart",
+                    p2.dayTotalMs("2026-12-14", app), 85 * MIN);
+        }
+
+        // ---- v3.4 weekly comparison math (both apps)
+        {
+            eq("weekStart Monday", Prefs.weekStartMs(at(2026, 12, 14, 10, 0)),
+                    at(2026, 12, 14, 0, 0));
+            eq("weekStart Sunday -> previous Monday",
+                    Prefs.weekStartMs(at(2026, 12, 20, 23, 0)),
+                    at(2026, 12, 14, 0, 0));
+            eq("weekStart Wednesday",
+                    Prefs.weekStartMs(at(2026, 12, 16, 9, 0)),
+                    at(2026, 12, 14, 0, 0));
+            String[] keys = Prefs.weekDayKeys(at(2026, 12, 14, 0, 0));
+            check("week keys Mon..Sun", keys[0].equals("2026-12-14")
+                    && keys[6].equals("2026-12-20"));
+            eq("pct +50", Prefs.weekChangePct(150, 100), 50);
+            eq("pct -50", Prefs.weekChangePct(50, 100), -50);
+            eq("pct same", Prefs.weekChangePct(100, 100), 0);
+            eq("pct both empty", Prefs.weekChangePct(0, 0), 0);
+            eq("pct empty last week = new sentinel",
+                    Prefs.weekChangePct(100, 0), Integer.MAX_VALUE);
+            eq("pct dropped to zero", Prefs.weekChangePct(0, 100), -100);
+            check("format 3h20m", Prefs.formatMs(200 * MIN).equals("3h 20m"));
+            check("format 40m", Prefs.formatMs(40 * MIN).equals("40m"));
+            check("format 0m", Prefs.formatMs(0).equals("0m"));
+            check("format 2h", Prefs.formatMs(120 * MIN).equals("2h"));
+
+            for (int app : new int[]{IG, YT}) {
+                String tag = app == IG ? "IG" : "YT";
+                Map<String, Object> disk = new HashMap<>();
+                Prefs p = new Prefs(new Context(disk));
+                p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
+                // Last week (Tue Dec 8): 60m first intention
+                // (45m picked, 45m block, 15m picked).
+                long lastTue = at(2026, 12, 8, 10, 0);
+                p.startSession(app, Prefs.INTENT_FIRST, 45, lastTue);
+                p.reconcileState(app, lastTue + 45 * MIN);
+                p.startSession(app, Prefs.INTENT_FIRST, 15,
+                        lastTue + 90 * MIN);
+                p.pauseSession(app, lastTue + 105 * MIN);
+                // This week Mon 40m + Wed scrolling; cap is
+                // 30/day, so Wed: 20 scroll + block + 10 scroll.
+                long mon = at(2026, 12, 14, 10, 0);
+                p.startSession(app, Prefs.INTENT_FIRST, 45, mon);
+                p.pauseSession(app, mon + 40 * MIN);
+                long wed = at(2026, 12, 16, 10, 0);
+                p.startSession(app, Prefs.INTENT_SCROLL, 20, wed);
+                p.reconcileState(app, wed + 20 * MIN);
+                p.startSession(app, Prefs.INTENT_SCROLL, 10, wed + 65 * MIN);
+                p.reconcileState(app, wed + 75 * MIN);
+                long thisWeek = Prefs.weekStartMs(mon);
+                long lastWeek = Prefs.weekStartMs(thisWeek - 1);
+                eq(tag + " week: this week 70m",
+                        p.weekTotalMs(app, thisWeek), 70 * MIN);
+                eq(tag + " week: last week 60m",
+                        p.weekTotalMs(app, lastWeek), 60 * MIN);
+                eq(tag + " week: +17% vs last week",
+                        Prefs.weekChangePct(p.weekTotalMs(app, thisWeek),
+                                p.weekTotalMs(app, lastWeek)), 17);
+                eq(tag + " week: first-intention split 40m",
+                        p.weekIntentionMs(app, Prefs.INTENT_FIRST, thisWeek),
+                        40 * MIN);
+                eq(tag + " week: scrolling split 30m",
+                        p.weekIntentionMs(app, Prefs.INTENT_SCROLL, thisWeek),
+                        30 * MIN);
+                long[] bars = p.weekDayTotalsMs(app, thisWeek);
+                eq(tag + " week: Mon bar 40m", bars[0], 40 * MIN);
+                eq(tag + " week: Tue bar 0", bars[1], 0);
+                eq(tag + " week: Wed bar 30m", bars[2], 30 * MIN);
+                eq(tag + " week: Sun bar 0", bars[6], 0);
+                eq(tag + " week: blocks counted",
+                        p.weekBlocks(app, thisWeek), 2);
+            }
+        }
+
+        // ---- v3.4 midnight split + stale forgiveness + pruning
+        for (int app : new int[]{IG, YT}) {
+            String tag = app == IG ? "IG" : "YT";
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            long late = at(2026, 12, 14, 23, 50);
+            p.startSession(app, Prefs.INTENT_SECOND, 20, late);
+            p.pauseSession(app, late + 20 * MIN); // 00:10 next day
+            eq(tag + " midnight: 10m day 1",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_SECOND),
+                    10 * MIN);
+            eq(tag + " midnight: 10m day 2",
+                    p.trackedMs("2026-12-15", app, Prefs.INTENT_SECOND),
+                    10 * MIN);
+            // Stale real-reason session: gap forgiven, clock paused
+            // with remaining intact, nothing tracked for the gap.
+            long t = at(2026, 12, 15, 10, 0);
+            p.startSession(app, Prefs.INTENT_FIRST, 10, t);
+            p.pauseStaleSession(app, t + 3 * HOUR, 3_000);
+            check(tag + " stale: session paused, not ended",
+                    p.hasSession(app) && !p.sessionRunning(app));
+            eq(tag + " stale: remaining intact",
+                    p.sessionRemainingMs(app, t + 3 * HOUR), 10 * MIN);
+            eq(tag + " stale: no invented time",
+                    p.trackedMs("2026-12-15", app, Prefs.INTENT_FIRST), 0);
+        }
+        {
+            // Pruning keeps 8+ weeks, drops older.
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            long old = System.currentTimeMillis() - 70L * 24 * HOUR;
+            long recent = System.currentTimeMillis() - 50L * 24 * HOUR;
+            p.startSession(IG, Prefs.INTENT_FIRST, 30, old);
+            p.pauseSession(IG, old + 30 * MIN);
+            p.startSession(YT, Prefs.INTENT_FIRST, 30, recent);
+            p.pauseSession(YT, recent + 30 * MIN);
+            String oldDay = Prefs.dayKeyForMs(old);
+            String recentDay = Prefs.dayKeyForMs(recent);
+            check("prune: old day present before",
+                    p.trackedMs(oldDay, IG, Prefs.INTENT_FIRST) > 0);
+            p.pruneOldStats();
+            eq("prune: >60d dropped",
+                    p.trackedMs(oldDay, IG, Prefs.INTENT_FIRST), 0);
+            check("prune: 50d kept (8-week history)",
+                    p.trackedMs(recentDay, YT, Prefs.INTENT_FIRST) > 0);
+        }
+
+
+        // ---- v3.9 consistency audit: identical scenario, both apps
+        // Same script run against Instagram and YouTube; the full
+        // outcome signature must match exactly. Only labels differ
+        // (Reels/Shorts, Message/Create vs Specific/Learn).
+        {
+            String[] signatures = new String[2];
+            for (int app : new int[]{IG, YT}) {
+                String tag = app == IG ? "IG" : "YT";
+                StringBuilder sig = new StringBuilder();
+                Map<String, Object> disk = new HashMap<>();
+                Prefs p = new Prefs(new Context(disk));
+                p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
+                long t = t0;
+                sig.append(p.reconcileState(app, t)).append(';');
+                sig.append(p.lastMinutes(app, Prefs.INTENT_FIRST)).append(',')
+                   .append(p.lastMinutes(app, Prefs.INTENT_SECOND)).append(',')
+                   .append(p.lastMinutes(app)).append(';');
+                sig.append(p.maxSessionMs(app, Prefs.INTENT_SCROLL, t) / MIN)
+                   .append(',')
+                   .append(p.maxSessionMs(app, Prefs.INTENT_FIRST, t) / MIN)
+                   .append(';');
+                // Every intention: timed, expiry -> 45m whole block,
+                // no entry, block ends by itself. Reels/Shorts
+                // allowed ONLY while scrolling: Message/Create and
+                // Specific/Learn must never allow them.
+                for (int intention = 0; intention < 3; intention++) {
+                    sig.append(p.startSession(app, intention, 5, t))
+                       .append(',')
+                       .append(p.shortFormAllowed(app, t)).append(',')
+                       .append(p.reconcileState(app, t + 5 * MIN)).append(',')
+                       .append(p.appBlockRemainingMs(app, t + 5 * MIN) / MIN)
+                       .append(',')
+                       .append(p.shortFormAllowed(app, t + 5 * MIN))
+                       .append(',');
+                    for (int entry = 0; entry < 3; entry++) {
+                        sig.append(p.startSession(app, entry, 5, t + 10 * MIN))
+                           .append(',');
+                    }
+                    sig.append(p.reconcileState(app, t + 50 * MIN)).append(';');
+                    t += 50 * MIN;
+                }
+                check(tag + " audit: real-reason sessions never allow "
+                        + Prefs.SHORT_FORM_NAME[app],
+                        !p.shortFormAllowed(app, t));
+                // Leaving pauses; remaining remembered across restart.
+                p.startSession(app, Prefs.INTENT_FIRST, 20, t);
+                sig.append(p.pauseSession(app, t + 7 * MIN)).append(',')
+                   .append(p.sessionRemainingMs(app, t + 3 * HOUR) / MIN)
+                   .append(';');
+                Prefs p2 = new Prefs(new Context(disk));
+                sig.append(p2.sessionRemainingMs(app, t + 4 * HOUR) / MIN)
+                   .append(',')
+                   .append(p2.appBlockActive(app, t + 4 * HOUR)).append(';');
+                p = p2;
+                long back = t + 4 * HOUR;
+                p.resumeSession(app, back);
+                sig.append(p.reconcileState(app, back + 13 * MIN)).append(',')
+                   .append(p.reconcileState(app, back + 58 * MIN)).append(';');
+                t = back + 58 * MIN;
+                // Daily scrolling cap: 5 already used above, so
+                // 20 + block + 5 = 30 exactly.
+                p.startSession(app, Prefs.INTENT_SCROLL, 20, t);
+                sig.append(p.shortFormAllowed(app, t)).append(',')
+                   .append(p.reconcileState(app, t + 20 * MIN)).append(';');
+                t += 65 * MIN;
+                p.startSession(app, Prefs.INTENT_SCROLL, 5, t);
+                sig.append(p.reconcileState(app, t + 5 * MIN)).append(',')
+                   .append(p.scrollCapReached(app, t + 5 * MIN)).append(',')
+                   .append(p.reconcileState(app, t + 50 * MIN)).append(';');
+                t += 50 * MIN;
+                // At cap: scrolling non-choosable, real reasons fine,
+                // Reels/Shorts never allowed in a real-reason session.
+                sig.append(p.maxSessionMs(app, Prefs.INTENT_SCROLL, t)).append(',')
+                   .append(p.startSession(app, Prefs.INTENT_SCROLL, 5, t))
+                   .append(',')
+                   .append(p.startSession(app, Prefs.INTENT_FIRST, 30, t))
+                   .append(',')
+                   .append(p.shortFormAllowed(app, t)).append(',')
+                   .append(p.reconcileState(app, t + 30 * MIN)).append(',')
+                   .append(p.reconcileState(app, t + 75 * MIN)).append(';');
+                // Tracker + weekly + independence of the other app.
+                String day = Prefs.dayKeyForMs(t0);
+                sig.append(p.trackedMs(day, app, Prefs.INTENT_FIRST) / MIN)
+                   .append(',')
+                   .append(p.trackedMs(day, app, Prefs.INTENT_SECOND) / MIN)
+                   .append(',')
+                   .append(p.trackedMs(day, app, Prefs.INTENT_SCROLL) / MIN)
+                   .append(',')
+                   .append(p.dayTotalMs(day, app) / MIN).append(',')
+                   .append(p.blocks(day, app)).append(',')
+                   .append(p.weekTotalMs(app, Prefs.weekStartMs(t0)) / MIN)
+                   .append(',')
+                   .append(p.dayTotalMs(day, 1 - app)).append(',')
+                   .append(p.reconcileState(1 - app, t));
+                signatures[app] = sig.toString();
+            }
+            check("audit: IG and YT outcome signatures identical",
+                    signatures[IG].equals(signatures[YT]));
+            if (!signatures[IG].equals(signatures[YT])) {
+                System.out.println("IG sig: " + signatures[IG]);
+                System.out.println("YT sig: " + signatures[YT]);
+            }
+        }
+
+        // ---- v3.9 detector symmetry, incl. YT Specific/Learn case
+        {
+            String[][] strongId = {
+                    {"com.instagram.android:id/clips_viewer_view_pager"},
+                    {"com.google.android.youtube:id/reel_player_page_container"}};
+            String[][] tabId = {
+                    {"com.instagram.android:id/clips_tab"},
+                    {"com.google.android.youtube:id/shorts_pivot_tab"}};
+            String[] tabDesc = {"Reels", "Shorts"};
+            // Truly medium IDs: generic fragments only, no strong
+            // viewer fragment inside them, on either side.
+            String[][] mediumIds = {
+                    {"clips_alpha", "clips_beta", "clips_gamma"},
+                    {"shorts_alpha", "shorts_beta", "shorts_gamma"}};
+            String[] pkg = {"com.instagram.android:id/",
+                    "com.google.android.youtube:id/"};
+            String[] descMarker = {"reels player", "shorts player"};
+            String[] crossDesc = {"shorts player", "reels player"};
+            for (int app : new int[]{IG, YT}) {
+                String tag = app == IG ? "IG" : "YT";
+                String name = Prefs.SHORT_FORM_NAME[app];
+                eq(tag + " audit: " + name + " viewer flagged",
+                        ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
+                                node(strongId[app][0], "", "")))), 1);
+                eq(tag + " audit: " + name + " tab selected flagged",
+                        ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
+                                new ShortFormDetector.Node(tabId[app][0], "",
+                                        tabDesc[app], true, true)))), 1);
+                eq(tag + " audit: " + name + " tab unselected not flagged",
+                        ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
+                                new ShortFormDetector.Node(tabId[app][0], "",
+                                        tabDesc[app], true, false)))), 0);
+                eq(tag + " audit: invisible " + name + " fragment ignored",
+                        ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
+                                new ShortFormDetector.Node(strongId[app][0],
+                                        "", "", false, false)))), 0);
+                ShortFormDetector.Node med = node("", "FrameLayout", "");
+                for (String id : mediumIds[app]) {
+                    med.add(node(pkg[app] + id, "", ""));
+                }
+                eq(tag + " audit: 3 medium markers flagged",
+                        ShortFormDetector.scan(app, pad(med)), 1);
+                eq(tag + " audit: desc marker flagged",
+                        ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
+                                node("", "", descMarker[app])))), 1);
+                eq(tag + " audit: other app's desc marker ignored",
+                        ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
+                                node("", "", crossDesc[app])))), 0);
+                eq(tag + " audit: tiny tree inconclusive",
+                        ShortFormDetector.scan(app,
+                                node("", "FrameLayout", "")), -1);
+            }
+            // YouTube emphasis: Specific/Learn sessions must not
+            // allow Shorts, at the same strength as IG Message/Create.
+            for (int app : new int[]{IG, YT}) {
+                String tag = app == IG ? "IG" : "YT";
+                for (int intention : new int[]{Prefs.INTENT_FIRST,
+                        Prefs.INTENT_SECOND}) {
+                    Map<String, Object> disk = new HashMap<>();
+                    Prefs p = new Prefs(new Context(disk));
+                    p.startSession(app, intention, 30, t0);
+                    check(tag + " audit: intention " + intention
+                                    + " blocks " + Prefs.SHORT_FORM_NAME[app],
+                            !p.shortFormAllowed(app, t0));
+                }
+                Map<String, Object> disk = new HashMap<>();
+                Prefs p = new Prefs(new Context(disk));
+                p.startSession(app, Prefs.INTENT_SCROLL, 10, t0);
+                check(tag + " audit: scrolling allows "
+                                + Prefs.SHORT_FORM_NAME[app],
+                        p.shortFormAllowed(app, t0));
+            }
+        }
+
+
+        // ---- v4.0 YouTube foreground fallback (ForegroundPicker) ----
+        {
+            String yt = Prefs.APP_PACKAGES[YT];
+            String ig = Prefs.APP_PACKAGES[IG];
+            java.util.List<ForegroundPicker.Win> wins =
+                    new java.util.ArrayList<>();
+            // YouTube active + system bar + our overlay + keyboard:
+            // pick must be YouTube.
+            wins.add(new ForegroundPicker.Win("com.android.systemui",
+                    ForegroundPicker.TYPE_SYSTEM, false, false, 10));
+            wins.add(new ForegroundPicker.Win("com.ronnie.gatekeeper",
+                    ForegroundPicker.TYPE_ACCESSIBILITY_OVERLAY,
+                    false, false, 9));
+            wins.add(new ForegroundPicker.Win("com.google.android.inputmethod.latin",
+                    ForegroundPicker.TYPE_INPUT_METHOD, false, true, 8));
+            wins.add(new ForegroundPicker.Win(yt,
+                    ForegroundPicker.TYPE_APPLICATION, true, true, 1));
+            check("YT fallback: active YT window picked",
+                    yt.equals(ForegroundPicker.pick(wins,
+                            "com.ronnie.gatekeeper")));
+            check("YT fallback: entry when known fg is launcher",
+                    ForegroundPicker.isYouTubeEntry(yt,
+                            "com.oppo.launcher"));
+            check("YT fallback: entry when known fg is PiP sentinel",
+                    ForegroundPicker.isYouTubeEntry(yt, "pip:" + yt));
+            check("YT fallback: entry when known fg is Instagram",
+                    ForegroundPicker.isYouTubeEntry(yt, ig));
+            check("YT fallback: no-op when YT already known",
+                    !ForegroundPicker.isYouTubeEntry(yt, yt));
+            check("YT fallback: Instagram pick never triggers",
+                    !ForegroundPicker.isYouTubeEntry(ig, yt));
+            // Inactive YT (PiP/background) under active launcher:
+            // launcher wins, no false entry.
+            java.util.List<ForegroundPicker.Win> pip =
+                    new java.util.ArrayList<>();
+            pip.add(new ForegroundPicker.Win(yt,
+                    ForegroundPicker.TYPE_APPLICATION, false, false, 5));
+            pip.add(new ForegroundPicker.Win("com.oppo.launcher",
+                    ForegroundPicker.TYPE_APPLICATION, true, true, 1));
+            check("YT fallback: PiP under launcher not entry",
+                    !ForegroundPicker.isYouTubeEntry(
+                            ForegroundPicker.pick(pip,
+                                    "com.ronnie.gatekeeper"), null));
+            // Focused beats layer; active beats focused.
+            java.util.List<ForegroundPicker.Win> focus =
+                    new java.util.ArrayList<>();
+            focus.add(new ForegroundPicker.Win(ig,
+                    ForegroundPicker.TYPE_APPLICATION, false, false, 7));
+            focus.add(new ForegroundPicker.Win(yt,
+                    ForegroundPicker.TYPE_APPLICATION, false, true, 1));
+            check("YT fallback: focused YT picked over layered IG",
+                    yt.equals(ForegroundPicker.pick(focus,
+                            "com.ronnie.gatekeeper")));
+            check("YT fallback: empty windows pick null",
+                    ForegroundPicker.pick(new java.util.ArrayList<>(),
+                            "com.ronnie.gatekeeper") == null);
+            check("YT fallback: null windows pick null",
+                    ForegroundPicker.pick(null,
+                            "com.ronnie.gatekeeper") == null);
+        }
+
+
+            // Transient-leave arbiter (gate popped then vanished).
+            check("transient: YT still foreground -> ignore leave",
+                    ForegroundPicker.isTransientLeave(Prefs.APP_PACKAGES[YT], Prefs.APP_PACKAGES[YT], true, 1_000));
+            check("transient: launcher picked -> genuine leave",
+                    !ForegroundPicker.isTransientLeave(
+                            "com.oppo.launcher", Prefs.APP_PACKAGES[YT], true, 1_000));
+            check("transient: no overlay -> not transient",
+                    !ForegroundPicker.isTransientLeave(Prefs.APP_PACKAGES[YT], Prefs.APP_PACKAGES[YT], false, 1_000));
+            check("transient: unknown pick -> genuine leave",
+                    !ForegroundPicker.isTransientLeave(null, Prefs.APP_PACKAGES[YT], true, 1_000));
+
+        // ---- v4.1 profile/channel surfaces never flag
+        {
+            // Own/other profile: header + tabs (Reels tab selected)
+            // + clips grid thumbnails. Must NOT flag.
+            ShortFormDetector.Node profile = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/profile_header", "", "",
+                            node("com.instagram.android:id/profile_avatar", "", ""),
+                            node("com.instagram.android:id/profile_username", "", ""),
+                            node("com.instagram.android:id/follow_button", "", "")),
+                    node("com.instagram.android:id/profile_tab_layout", "", "",
+                            new ShortFormDetector.Node(
+                                    "com.instagram.android:id/profile_reels_tab",
+                                    "", "Reels", true, true)),
+                    node("com.instagram.android:id/profile_media_grid", "", "",
+                            node("com.instagram.android:id/clips_thumbnail", "", ""),
+                            node("com.instagram.android:id/clips_grid_item", "", ""),
+                            node("com.instagram.android:id/clips_overlay_icon", "", ""),
+                            node("com.instagram.android:id/clips_view_count", "", "")),
+                    node("com.instagram.android:id/tab_bar", "", "",
+                            node("com.instagram.android:id/clips_tab", "", "Reels"))));
+            eq("v4.1 IG profile with Reels grid not flagged",
+                    ShortFormDetector.scan(IG, profile), 0);
+
+            // Profile reels-tab thumbnails with desc markers: no flag.
+            ShortFormDetector.Node profileReels = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/user_profile_container", "", "",
+                            node("com.instagram.android:id/clips_grid_thumbnail",
+                                    "", "reel by someone"),
+                            node("com.instagram.android:id/clips_caption", "", ""),
+                            node("com.instagram.android:id/clips_like", "", ""),
+                            node("com.instagram.android:id/clips_comment", "", ""))));
+            eq("v4.1 IG profile reels thumbnails not flagged",
+                    ShortFormDetector.scan(IG, profileReels), 0);
+
+            // Opening a Reel FROM the profile: viewer flags.
+            ShortFormDetector.Node profileViewer = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/profile_header", "", ""),
+                    node("com.instagram.android:id/clips_viewer_view_pager", "", "")));
+            eq("v4.1 IG viewer opened from profile flagged",
+                    ShortFormDetector.scan(IG, profileViewer), 1);
+
+            // YouTube channel page: header + tabs (Shorts selected)
+            // + shorts grid. Must NOT flag.
+            ShortFormDetector.Node channel = pad(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/channel_header", "", "",
+                            node("com.google.android.youtube:id/channel_avatar", "", ""),
+                            node("com.google.android.youtube:id/subscribe_button", "", "")),
+                    node("com.google.android.youtube:id/channel_tab_layout", "", "",
+                            new ShortFormDetector.Node(
+                                    "com.google.android.youtube:id/channel_shorts_tab",
+                                    "", "Shorts", true, true)),
+                    node("com.google.android.youtube:id/channel_grid", "", "",
+                            node("com.google.android.youtube:id/shorts_thumbnail", "", ""),
+                            node("com.google.android.youtube:id/shorts_grid_item", "", ""),
+                            node("com.google.android.youtube:id/shorts_view_count", "", ""))));
+            eq("v4.1 YT channel with Shorts grid not flagged",
+                    ShortFormDetector.scan(YT, channel), 0);
+
+            // Opening a Short FROM the channel: player flags.
+            ShortFormDetector.Node channelPlayer = pad(node("", "FrameLayout", "",
+                    node("com.google.android.youtube:id/channel_header", "", ""),
+                    node("com.google.android.youtube:id/reel_player_page_container", "", "")));
+            eq("v4.1 YT player opened from channel flagged",
+                    ShortFormDetector.scan(YT, channelPlayer), 1);
+
+            // Ambiguous clips_* chrome alone (profile/post lookalikes)
+            // is medium evidence only: 2 distinct must not flag.
+            ShortFormDetector.Node chrome = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/clips_profile", "", ""),
+                    node("com.instagram.android:id/clips_caption", "", "")));
+            eq("v4.1 IG ambiguous clips chrome not flagged",
+                    ShortFormDetector.scan(IG, chrome), 0);
+        }
+
+        // ---- v4.1 arbiter: fail toward gone
+        {
+            String yt = Prefs.APP_PACKAGES[YT];
+            // PiP window never proves foreground.
+            java.util.List<ForegroundPicker.Win> pipOnly =
+                    new java.util.ArrayList<>();
+            pipOnly.add(new ForegroundPicker.Win(yt,
+                    ForegroundPicker.TYPE_APPLICATION, true, true, 9, true));
+            check("v4.1 PiP window proves nothing",
+                    ForegroundPicker.pick(pipOnly,
+                            "com.ronnie.gatekeeper") == null);
+            // PiP over launcher: launcher picked (genuine leave proof).
+            java.util.List<ForegroundPicker.Win> pipHome =
+                    new java.util.ArrayList<>();
+            pipHome.add(new ForegroundPicker.Win(yt,
+                    ForegroundPicker.TYPE_APPLICATION, false, false, 9, true));
+            pipHome.add(new ForegroundPicker.Win("com.oppo.launcher",
+                    ForegroundPicker.TYPE_APPLICATION, true, true, 1));
+            check("v4.1 PiP over launcher picks launcher",
+                    "com.oppo.launcher".equals(ForegroundPicker.pick(
+                            pipHome, "com.ronnie.gatekeeper")));
+            // Inactive+unfocused kept-alive YT window: no proof.
+            java.util.List<ForegroundPicker.Win> stale =
+                    new java.util.ArrayList<>();
+            stale.add(new ForegroundPicker.Win(yt,
+                    ForegroundPicker.TYPE_APPLICATION, false, false, 9));
+            check("v4.1 stale inactive YT window proves nothing",
+                    ForegroundPicker.pick(stale,
+                            "com.ronnie.gatekeeper") == null);
+            // Transient window: churn right after overlay shows is
+            // ignored; a later leave is genuine even if a stale
+            // snapshot still names YouTube.
+            check("v4.1 transient inside window ignored",
+                    ForegroundPicker.isTransientLeave(yt, yt, true, 4_999));
+            check("v4.1 leave after transient window is genuine",
+                    !ForegroundPicker.isTransientLeave(yt, yt, true, 5_001));
+            check("v4.1 leave long after overlay is genuine",
+                    !ForegroundPicker.isTransientLeave(yt, yt, true, 120_000));
+        }
+
+        // ---- v4.1 daily scrolling cap setting 0/20/30 per app
+        for (int app : new int[]{IG, YT}) {
+            String tag = app == IG ? "IG" : "YT";
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            long t = t0;
+            eq(tag + " cap: default 20", p.scrollCapMin(app), 20);
+            eq(tag + " cap: other app default 20",
+                    p.scrollCapMin(1 - app), 20);
+            // Invalid values ignored.
+            check(tag + " cap: invalid 15 refused",
+                    !p.setScrollCapMin(app, 15, t));
+            eq(tag + " cap: invalid 15 ignored", p.scrollCapMin(app), 20);
+            // Cap 0: scrolling off, real reasons fine.
+            // (First-ever choice: free.)
+            check(tag + " cap: first choice applies",
+                    p.setScrollCapMin(app, 0, t));
+            eq(tag + " cap: set 0", p.scrollCapMin(app), 0);
+            check(tag + " cap0: cap reached (off)",
+                    p.scrollCapReached(app, t));
+            eq(tag + " cap0: scrolling max 0",
+                    p.maxSessionMs(app, Prefs.INTENT_SCROLL, t), 0);
+            check(tag + " cap0: scrolling session refused",
+                    !p.startSession(app, Prefs.INTENT_SCROLL, 5, t));
+            check(tag + " cap0: message/create still allowed",
+                    p.startSession(app, Prefs.INTENT_FIRST, 30, t));
+            check(tag + " cap0: short-form never allowed",
+                    !p.shortFormAllowed(app, t));
+            p.pauseSession(app, t + 5 * MIN);
+            // Per-app independence.
+            eq(tag + " cap: other app still 20",
+                    p.scrollCapMin(1 - app), 20);
+            // Persistence across restart.
+            Prefs p2 = new Prefs(new Context(disk));
+            eq(tag + " cap: persists across restart",
+                    p2.scrollCapMin(app), 0);
+            p = p2;
+            // Cap 20 enforced (chosen after the 24h lock).
+            check(tag + " cap: change after 24h applies",
+                    p.setScrollCapMin(app, 20, t + 24 * HOUR));
+            check(tag + " cap20: scrolling allowed again",
+                    p.startSession(app, Prefs.INTENT_SCROLL, 20, t));
+            check(tag + " cap20: short-form allowed in session",
+                    p.shortFormAllowed(app, t));
+            p.reconcileState(app, t + 20 * MIN); // expiry -> 45 block
+            check(tag + " cap20: cap reached at 20",
+                    p.scrollCapReached(app, t + 20 * MIN));
+            eq(tag + " cap20: remaining 0",
+                    p.scrollRemainingMs(app, t + 20 * MIN), 0);
+            // Raising mid-day makes scrolling available again
+            // (after the whole-app block is served).
+            p.setScrollCapMin(app, 30, t + 48 * HOUR);
+            check(tag + " cap raised: no longer reached",
+                    !p.scrollCapReached(app, t + 20 * MIN));
+            eq(tag + " cap raised: 10 left",
+                    p.scrollRemainingMs(app, t + 20 * MIN), 10 * MIN);
+            // Lowering below used blocks till midnight.
+            p.setScrollCapMin(app, 20, t + 72 * HOUR);
+            check(tag + " cap lowered below used: reached",
+                    p.scrollCapReached(app, t + 20 * MIN));
+            check(tag + " cap lowered: tomorrow resets",
+                    !p.scrollCapReached(app, t + 24 * HOUR));
+        }
+
+
+        // ---- v4.2 wizard shown-once + service status + guidance
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            check("v4.2 wizard not done on first launch", !p.wizardDone());
+            p.setWizardDone();
+            check("v4.2 wizard done after setup", p.wizardDone());
+            Prefs p2 = new Prefs(new Context(disk));
+            check("v4.2 wizard stays done across restart", p2.wizardDone());
+
+            String pkg = "com.ronnie.gatekeeper";
+            String cls = "com.ronnie.gatekeeper.GateService";
+            check("v4.2 service parse: long form",
+                    Prefs.serviceEnabledInList(pkg + "/" + cls, pkg, cls));
+            check("v4.2 service parse: short form in list",
+                    Prefs.serviceEnabledInList(
+                            "com.other/.Svc:" + pkg + "/.GateService",
+                            pkg, cls));
+            check("v4.2 service parse: absent",
+                    !Prefs.serviceEnabledInList("com.other/.Svc", pkg, cls));
+            check("v4.2 service parse: null",
+                    !Prefs.serviceEnabledInList(null, pkg, cls));
+            check("v4.2 service parse: empty",
+                    !Prefs.serviceEnabledInList("", pkg, cls));
+            check("v4.2 service parse: similar name no match",
+                    !Prefs.serviceEnabledInList(
+                            pkg + "/.GateServiceFake", pkg, cls));
+
+            check("v4.2 guidance Oppo",
+                    Prefs.autostartGuidance("OPPO").contains("ColorOS"));
+            check("v4.2 guidance Xiaomi",
+                    Prefs.autostartGuidance("Xiaomi").contains("Autostart"));
+            check("v4.2 guidance Vivo",
+                    Prefs.autostartGuidance("vivo").contains("Auto-start"));
+            check("v4.2 guidance Samsung",
+                    Prefs.autostartGuidance("samsung").contains("Sleeping"));
+            check("v4.2 guidance generic",
+                    Prefs.autostartGuidance("Google").contains("auto-launch"));
+            check("v4.2 guidance null safe",
+                    Prefs.autostartGuidance(null).length() > 0);
+
+            check("v4.2 serviceWasOn default false", !p.serviceWasOn());
+            p.markServiceSeenOn();
+            check("v4.2 serviceWasOn remembered",
+                    new Prefs(new Context(disk)).serviceWasOn());
+        }
+
+        // ---- 1.2 no-scrolling streak + weekly scrolling total
+        {
+            Map<String, Object> disk = new HashMap<>();
+            // Tracking starts Fri 11 Dec 2026; Fri..Tue zero
+            // scrolling, "now" = Tue 15 -> 5-day streak
+            // (today counts while still zero).
+            disk.put("stats_2026-12-11_ig_i0", 1);
+            Prefs p = new Prefs(new Context(disk));
+            long tue = at(2026, 12, 15, 10, 0);
+            eq("streak 5 zero days incl today",
+                    p.noScrollStreak(IG, tue), 5);
+            // Scroll the next day: back to 0 immediately.
+            disk.put("stats_2026-12-16_ig_scroll_ms", 5 * MIN);
+            eq("streak breaks on scroll day",
+                    p.noScrollStreak(IG, at(2026, 12, 16, 10, 0)), 0);
+            // Even a few seconds today breaks it.
+            disk.put("stats_2026-12-16_ig_scroll_ms", 30 * SEC);
+            eq("streak today partial scroll = 0",
+                    p.noScrollStreak(IG, at(2026, 12, 16, 10, 0)), 0);
+            // Zero again Thu: streak restarts at 1 (Wed broke).
+            disk.put("stats_2026-12-16_ig_scroll_ms", 5 * MIN);
+            eq("streak restarts after break",
+                    p.noScrollStreak(IG, at(2026, 12, 17, 10, 0)), 1);
+            // No tracked data at all: no fake streak.
+            eq("streak no data = 0",
+                    p.noScrollStreak(YT, tue), 0);
+            // Per-app independence: YT scrolled today, IG not.
+            disk.put("stats_2026-12-11_yt_i0", 1);
+            disk.put("stats_2026-12-15_yt_scroll_ms", 5 * MIN);
+            eq("streak YT broken today",
+                    p.noScrollStreak(YT, tue), 0);
+            eq("streak IG unaffected by YT",
+                    p.noScrollStreak(IG, tue), 5);
+            // Days before tracking began never count.
+            Map<String, Object> disk2 = new HashMap<>();
+            disk2.put("stats_2026-12-15_ig_i0", 1); // starts Tue
+            Prefs p2 = new Prefs(new Context(disk2));
+            eq("streak skips pre-tracking days",
+                    p2.noScrollStreak(IG, at(2026, 12, 16, 10, 0)), 2);
+            check("streak label 5 days",
+                    Prefs.noScrollStreakLabel(5).endsWith(
+                            "No-scrolling streak: 5 days"));
+            check("streak label 1 day",
+                    Prefs.noScrollStreakLabel(1).endsWith(
+                            "No-scrolling streak: 1 day"));
+            // Weekly scrolling total, per app (week Mon 14..).
+            long wed = at(2026, 12, 16, 10, 0);
+            disk.put("stats_2026-12-15_ig_scroll_ms", 10 * MIN);
+            disk.put("stats_2026-12-15_yt_scroll_ms", 5 * MIN);
+            eq("scrolling this week IG ms",
+                    p.scrollMsThisWeek(IG, wed), 15 * MIN);
+            eq("scrolling this week YT ms",
+                    p.scrollMsThisWeek(YT, wed), 5 * MIN);
+            // Report data carries streak + combined total.
+            Prefs.ReportData rd = p.reportData(wed);
+            eq("report streak IG broken Wed",
+                    rd.noScrollStreak[IG], 0);
+            eq("report combined scrolling ms",
+                    rd.combinedScrollMs, 20 * MIN);
+            check("scroll minutes label 0",
+                    Prefs.scrollMinutesLabel(0).equals("0 min"));
+            check("scroll minutes label 37",
+                    Prefs.scrollMinutesLabel(37 * MIN).equals("37 min"));
+            check("scroll minutes label sub-minute rounds to 1",
+                    Prefs.scrollMinutesLabel(20 * SEC).equals("1 min"));
+        }
+
+        // ---- 1.1 gate scrolling-status visibility
+        {
+            check("status hidden on Message",
+                    Prefs.gateScrollStatusAlpha(
+                            Prefs.INTENT_FIRST, false) == 0f);
+            check("status hidden on Create/Learn",
+                    Prefs.gateScrollStatusAlpha(
+                            Prefs.INTENT_SECOND, false) == 0f);
+            check("status hidden on non-scroll even if cap hit",
+                    Prefs.gateScrollStatusAlpha(
+                            Prefs.INTENT_FIRST, true) == 0f);
+            float faint = Prefs.gateScrollStatusAlpha(
+                    Prefs.INTENT_SCROLL, false);
+            check("status faint on scrolling card",
+                    faint > 0f && faint <= 0.4f);
+            check("status clear when scrolling unavailable",
+                    Prefs.gateScrollStatusAlpha(
+                            Prefs.INTENT_SCROLL, true) >= 0.8f);
+        }
+
+        // ---- v4.2 weekly report aggregation (tracked data only)
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            Prefs.ReportData empty = p.reportData(t0);
+            check("v4.2 report empty week flagged", empty.empty);
+            eq("v4.2 report empty counts zero",
+                    empty.intentionCounts[IG][0], 0);
+            // Week of Mon 14 Dec: seed IG + YT.
+            disk.put("stats_2026-12-14_ig_i0", 3);
+            disk.put("stats_2026-12-15_ig_i0", 2);
+            disk.put("stats_2026-12-15_ig_i1", 1);
+            disk.put("stats_2026-12-16_ig_i2", 4);
+            disk.put("stats_2026-12-16_ig_scroll_ms", 25 * MIN);
+            disk.put("stats_2026-12-16_ig_blocks", 2);
+            disk.put("stats_2026-12-21_ig_i0", 9); // next week: excluded
+            disk.put("stats_2026-12-14_yt_i1", 5);
+            disk.put("stats_2026-12-14_yt_scroll_ms", 10 * MIN);
+            Prefs.ReportData r = p.reportData(at(2026, 12, 16, 10, 0));
+            check("v4.2 report not empty", !r.empty);
+            eq("v4.2 report IG message sessions",
+                    r.intentionCounts[IG][0], 5);
+            eq("v4.2 report IG create sessions",
+                    r.intentionCounts[IG][1], 1);
+            eq("v4.2 report IG scrolling sessions",
+                    r.intentionCounts[IG][2], 4);
+            eq("v4.2 report IG scroll ms", r.scrollMs[IG], 25 * MIN);
+            eq("v4.2 report IG cap", r.capMin[IG], 20);
+            eq("v4.2 report IG blocks", r.blocks[IG], 2);
+            eq("v4.2 report YT learn sessions",
+                    r.intentionCounts[YT][1], 5);
+            eq("v4.2 report YT scroll ms", r.scrollMs[YT], 10 * MIN);
+            eq("v4.2 report week start Monday",
+                    r.weekStartMs, at(2026, 12, 14, 0, 0));
+        }
+
+        // ---- block stays absolute (no emergency pass), 45m
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            check("v4.2 block: session starts",
+                    p.startSession(IG, Prefs.INTENT_FIRST, 5, t0));
+            eq("v4.2 block: expiry blocks",
+                    p.reconcileState(IG, t0 + 5 * MIN), Prefs.STATE_BLOCKED);
+            eq("block: full 45m remains",
+                    p.appBlockRemainingMs(IG, t0 + 5 * MIN), 45 * MIN);
+            check("block: no entry at minute 44",
+                    !p.startSession(IG, Prefs.INTENT_FIRST, 5,
+                            t0 + 49 * MIN));
+            eq("block: still blocked at minute 44",
+                    p.reconcileState(IG, t0 + 49 * MIN),
+                    Prefs.STATE_BLOCKED);
+            eq("block: free only after full 45m",
+                    p.reconcileState(IG, t0 + 50 * MIN), Prefs.STATE_FREE);
+        }
+
+        // ---- v4.3 cap-change cooldown: 24h lock, per app
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            // First-ever choice is free, then the lock runs.
+            check("v4.3 cap: not locked before first choice",
+                    !p.scrollCapChangeLocked(IG, t0));
+            check("v4.3 cap: first choice free",
+                    p.setScrollCapMin(IG, 30, t0));
+            eq("v4.3 cap: first choice applied", p.scrollCapMin(IG), 30);
+            check("v4.3 cap: locked right after choosing",
+                    p.scrollCapChangeLocked(IG, t0));
+            check("v4.3 cap: change refused during lock",
+                    !p.setScrollCapMin(IG, 0, t0 + HOUR));
+            eq("v4.3 cap: value unchanged during lock",
+                    p.scrollCapMin(IG), 30);
+            check("v4.3 cap: still locked at 23h59m",
+                    p.scrollCapChangeLocked(IG, t0 + 24 * HOUR - MIN));
+            check("v4.3 cap: refused at 23h59m",
+                    !p.setScrollCapMin(IG, 20, t0 + 24 * HOUR - MIN));
+            // Per-app independence: YouTube unaffected by IG's lock.
+            check("v4.3 cap: other app not locked",
+                    !p.scrollCapChangeLocked(YT, t0 + HOUR));
+            check("v4.3 cap: other app first choice free",
+                    p.setScrollCapMin(YT, 0, t0 + HOUR));
+            eq("v4.3 cap: other app applied", p.scrollCapMin(YT), 0);
+            check("v4.3 cap: IG still locked after YT choice",
+                    p.scrollCapChangeLocked(IG, t0 + 2 * HOUR));
+            // Same value is a no-op: neither applies nor extends.
+            check("v4.3 cap: same value no-op during lock",
+                    !p.setScrollCapMin(IG, 30, t0 + 12 * HOUR));
+            // Lock expires exactly at 24h from the choice (the
+            // same-value tap at +12h did not extend it).
+            check("v4.3 cap: unlocked at exactly 24h",
+                    !p.scrollCapChangeLocked(IG, t0 + 24 * HOUR));
+            check("v4.3 cap: change applies after 24h",
+                    p.setScrollCapMin(IG, 20, t0 + 24 * HOUR));
+            eq("v4.3 cap: new value applied", p.scrollCapMin(IG), 20);
+            // New choice starts a fresh 24h lock.
+            check("v4.3 cap: re-locked after new choice",
+                    p.scrollCapChangeLocked(IG, t0 + 25 * HOUR));
+            check("v4.3 cap: change refused in fresh lock",
+                    !p.setScrollCapMin(IG, 0, t0 + 47 * HOUR));
+            // Same value after expiry: no-op, does not start a lock.
+            check("v4.3 cap: same value no-op after expiry",
+                    !p.setScrollCapMin(IG, 20, t0 + 48 * HOUR));
+            check("v4.3 cap: same-value tap started no lock",
+                    !p.scrollCapChangeLocked(IG, t0 + 48 * HOUR));
+            check("v4.3 cap: real change still free after no-op",
+                    p.setScrollCapMin(IG, 30, t0 + 48 * HOUR));
+            // Lock + value survive restart.
+            Prefs p2 = new Prefs(new Context(disk));
+            eq("v4.3 cap: value survives restart",
+                    p2.scrollCapMin(IG), 30);
+            check("v4.3 cap: lock survives restart",
+                    p2.scrollCapChangeLocked(IG, t0 + 49 * HOUR));
+            check("v4.3 cap: change refused after restart in lock",
+                    !p2.setScrollCapMin(IG, 0, t0 + 49 * HOUR));
+            check("v4.3 cap: YT lock independent after restart",
+                    !p2.scrollCapChangeLocked(YT, t0 + 49 * HOUR));
+            // Invalid value never applies, locked or not.
+            check("v4.3 cap: invalid refused while unlocked",
+                    !p2.setScrollCapMin(YT, 15, t0 + 49 * HOUR));
+            eq("v4.3 cap: invalid left value alone",
+                    p2.scrollCapMin(YT), 0);
+        }
+
+        System.out.println("\n" + passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+}
