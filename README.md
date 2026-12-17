@@ -1,4 +1,4 @@
-<p align="center"><img src="logo.svg" width="160" alt="Gatekeeper logo"></p>
+<p align="center"><img src="gatekeeper-logo-1024.png" width="160" alt="Gatekeeper logo"></p>
 
 # Gatekeeper
 
