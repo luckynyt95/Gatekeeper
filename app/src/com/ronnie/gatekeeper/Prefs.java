@@ -19,7 +19,7 @@ import java.util.Map;
  *
  * THE RULES (v3.8, deliberately simple):
  *  - Every opening asks: "What are you here for?"
- *    Message/Create (YouTube: specific/learn) or "Just scrolling".
+ *    Message/Story + Post/create (YouTube: specific/learn) or "Just scrolling".
  *    Every choice gets a picked time. Reels/Shorts open only
  *    when scrolling was picked.
  *  - When ANY picked time actually runs out, the WHOLE app is
@@ -76,14 +76,14 @@ final class Prefs {
     // The whole rulebook, in numbers.
     /** Scrolling choices, exactly these chips. */
     static final int[] SESSION_OPTIONS_MIN = {5, 10, 15, 20};
-    /** Instagram Message/Story/Create choices: max 30 minutes. */
+    /** Instagram Message/Story + Post/create choices: max 30 minutes. */
     static final int[] IG_REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20, 30};
     /** YouTube Specific/Learn choices: max 45 minutes. */
     static final int[] REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20, 30, 45};
     static final int SCROLL_SESSION_MAX_MIN = 20;
     static final int IG_REAL_SESSION_MAX_MIN = 30;
     static final int REAL_SESSION_MAX_MIN = 45;
-    /** Preselected Message/Create (YT: Specific/Learn) time. */
+    /** Preselected Message/Story + Post/create (YT: Specific/Learn) time. */
     static final int DEFAULT_REAL_SESSION_MIN = 30;
     /** Whole-app block after ANY session's picked time runs out. */
     static final int APP_BLOCK_MIN = 45;
@@ -190,7 +190,7 @@ final class Prefs {
     }
 
     /**
-     * v3.7: Message/Create (YT: Specific/Learn) starts with
+     * v3.7: Message/Story + Post/create (YT: Specific/Learn) starts with
      * 30 minutes preselected on the gate and the blocked popup's
      * entry chips. Reset any older remembered real-reason
      * pick once; later choices are remembered as before.
@@ -526,7 +526,7 @@ final class Prefs {
     /**
      * Reels/Shorts are allowed ONLY inside a scrolling session
      * with daily scrolling budget left and no whole-app block.
-     * Identical for Instagram and YouTube: Message/Create and
+     * Identical for Instagram and YouTube: Message/Story + Post/create and
      * Specific/Learn sessions never allow Reels/Shorts — any
      * detected entry gets the blocked popup.
      */
@@ -1034,7 +1034,7 @@ final class Prefs {
 
     /**
      * Gate scrolling-status opacity (1.1). The "Reels today:
-     * X/20 min" line must not show on Message/Create or
+     * X/20 min" line must not show on Message/Story + Post/create or
      * Specific/Learn — people take it as a task to finish.
      * It shows only on the scrolling card, very translucent;
      * when scrolling is unavailable (cap hit / off) it is

@@ -98,7 +98,7 @@ public class GateService extends AccessibilityService {
     // trusting stale foreground info.
     private boolean overlaySuppressed;
     private long overlaySuppressedAtMs;
-    // Auto-exit: chosen Message/Create (etc.) while the app restored
+    // Auto-exit: chosen Message/Story + Post/create (etc.) while the app restored
     // him onto Reels/Shorts -> BACK him out to normal surface
     // instead of walling him with the blocked popup.
     private final long[] enteredAtMs = new long[Prefs.APP_COUNT];
@@ -584,7 +584,7 @@ public class GateService extends AccessibilityService {
             long nowMs = System.currentTimeMillis();
             if (shortForm[app] && !shortFormAllowed(app, nowMs)
                     && shouldAutoExit(app, nowMs)) {
-                // He just chose Message/Create (or just re-entered
+                // He just chose Message/Story + Post/create (or just re-entered
                 // with a real-reason session) and the app restored
                 // him onto Reels/Shorts. Don't wall him with the
                 // blocked popup — BACK him out to the normal
@@ -765,7 +765,7 @@ public class GateService extends AccessibilityService {
                         || overlayKind == OVERLAY_CELEBRATE)) return;
         // Not blocked and no session: gate asks intention. At the
         // scrolling cap its scrolling card reads done-today while
-        // Message/Create remain choosable.
+        // Message/Story + Post/create remain choosable.
         showGate(app);
     }
 
@@ -1570,7 +1570,7 @@ public class GateService extends AccessibilityService {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT), 0, Ui.dp(this, 12), 0, 0));
 
-        // Scrolling status line (1.1): hidden on Message/Create
+        // Scrolling status line (1.1): hidden on Message/Story + Post/create
         // and Specific/Learn (people take "X/20 min" as a task);
         // shown only on the scrolling card, very translucent.
         // INVISIBLE (not GONE) keeps the layout from jumping

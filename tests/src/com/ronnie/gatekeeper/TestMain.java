@@ -14,7 +14,7 @@ import java.util.Map;
  * When ANY picked time runs out, the WHOLE app is blocked for
  * 45 minutes (v4.3); no entry during the block, then gate again.
  * The daily scrolling cap, once chosen, locks for 24 hours.
- * Instagram Message/Story/Create: 5/10/15/20/30 min.
+ * Instagram Message/Story + Post/create: 5/10/15/20/30 min.
  * YouTube specific/learn: 5/10/15/20/30/45 min (30 preselected). Scrolling: 5/10/15/20 min; daily cap
  * (default 20, choice 0/20/30)
  * blocks Reels/Shorts till midnight. Leaving pauses any session
@@ -977,7 +977,7 @@ public class TestMain {
         // ---- v3.9 consistency audit: identical scenario, both apps
         // Same script run against Instagram and YouTube; the full
         // outcome signature must match exactly. Only labels differ
-        // (Reels/Shorts, Message/Create vs Specific/Learn).
+        // (Reels/Shorts, Message/Story + Post/create vs Specific/Learn).
         {
             String[] signatures = new String[2];
             for (int app : new int[]{IG, YT}) {
@@ -1001,7 +1001,7 @@ public class TestMain {
                         Prefs.realSessionMaxMin(app));
                 // Every intention: timed, expiry -> 45m whole block,
                 // no entry, block ends by itself. Reels/Shorts
-                // allowed ONLY while scrolling: Message/Create and
+                // allowed ONLY while scrolling: Message/Story + Post/create and
                 // Specific/Learn must never allow them.
                 for (int intention = 0; intention < 3; intention++) {
                     sig.append(p.startSession(app, intention, 5, t))
@@ -1135,7 +1135,7 @@ public class TestMain {
                                 node("", "FrameLayout", "")), -1);
             }
             // YouTube emphasis: Specific/Learn sessions must not
-            // allow Shorts, at the same strength as IG Message/Create.
+            // allow Shorts, at the same strength as IG Message/Story + Post/create.
             for (int app : new int[]{IG, YT}) {
                 String tag = app == IG ? "IG" : "YT";
                 for (int intention : new int[]{Prefs.INTENT_FIRST,

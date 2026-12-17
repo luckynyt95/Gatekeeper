@@ -34,7 +34,7 @@ import java.util.Set;
  *  - PROFILE / CHANNEL surfaces never flag (v4.1): a profile
  *    page is full of clips_* grid/tab markers and its own
  *    Reels tab can be the selected one, which false-flagged
- *    profiles in Message/Create sessions and made profiles
+ *    profiles in Message/Story + Post/create sessions and made profiles
  *    unreachable. Only viewer/player-specific markers flag
  *    there — i.e. actually opening a Reel from the profile
  *    grid still blocks, browsing the profile never does.
@@ -277,7 +277,7 @@ final class ShortFormDetector {
         // Browsing a profile/channel never flags on weak evidence:
         // its grid, tabs and thumbnails are full of clips/shorts
         // markers that are entry points, not the viewer (v4.1 —
-        // profiles were unreachable in Message/Create sessions).
+        // profiles were unreachable in Message/Story + Post/create sessions).
         if (profileSurface) return 0;
         if (weakStrong || mediumIds.size() >= 3) return 1;
         return visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1;

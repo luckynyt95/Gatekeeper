@@ -6,7 +6,7 @@ Android app that gates Instagram and YouTube behind an intention-and-time prompt
 
 ## Features
 
-- Intention prompt on every opening: Message/Story / Create / Just scrolling, 5–30 min (YouTube: Watch specific / Learn, 5–45 min). Scrolling sessions are 5–20 min on both apps.
+- Intention prompt on every opening. Instagram: Message/Story or Post / create (5–30 min), or Just scrolling (5–20 min). YouTube: Watch specific or Learn (5–45 min), or Just scrolling (5–20 min).
 - Reels/Shorts blocked during non-scrolling sessions; profiles and channel pages remain browsable.
 - Whole app blocked for 45 minutes when any session ends. Instagram and YouTube are timed independently.
 - Daily scrolling limit per app: 0, 20 (default), or 30 minutes. Changes take effect immediately and cannot be changed again for 24 hours.
