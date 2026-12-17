@@ -269,7 +269,8 @@ final class Prefs {
     }
 
     /**
-     * Brand-specific keep-alive guidance, plain words.
+     * Brand-specific keep-alive guidance: only the essential
+     * steps that stop the phone closing Gatekeeper.
      * Shown in the setup wizard (prevention) and on the
      * dashboard if the service is off (rescue). Pass brand +
      * manufacturer so sub-brands (Redmi, Poco, iQOO, Realme)
@@ -285,20 +286,10 @@ final class Prefs {
             return "On your " + brand + ":\n"
                     + "1. Settings \u2192 Apps \u2192 App management "
                     + "\u2192 Gatekeeper \u2192 Battery usage \u2192 "
-                    + "turn ON \u201cAllow background activity\u201d "
-                    + "(and \u201cAllow foreground activity\u201d "
-                    + "if shown).\n"
+                    + "turn ON \u201cAllow background activity\u201d.\n"
                     + "2. Settings \u2192 Apps \u2192 Auto launch "
                     + "\u2192 turn ON Gatekeeper. (On some versions "
-                    + "Auto launch is on the Battery usage page "
-                    + "instead.)\n"
-                    + "3. Settings \u2192 Battery \u2192 Power "
-                    + "saving settings \u2192 turn OFF \u201cSleep "
-                    + "standby optimization\u201d, if shown.\n"
-                    + "4. Lock Gatekeeper in Recents: "
-                    + (brand.equals("OnePlus")
-                            ? "tap the \u22ee on its card \u2192 Lock."
-                            : "swipe down on its card.");
+                    + "Auto launch is on the Battery usage page.)";
         }
         if (m.contains("xiaomi") || m.contains("redmi")
                 || m.contains("poco")) {
@@ -312,11 +303,7 @@ final class Prefs {
                     + "\u2192 Gatekeeper \u2192 ON.)\n"
                     + "2. Same Gatekeeper page \u2192 Battery "
                     + "(some versions: Power, or Battery saver) "
-                    + "\u2192 No restrictions.\n"
-                    + "3. Same page \u2192 turn OFF \u201cPause "
-                    + "app activity if unused\u201d, if shown.\n"
-                    + "4. Lock Gatekeeper in Recents: long-press "
-                    + "its card \u2192 tap the lock.";
+                    + "\u2192 No restrictions.";
         }
         if (m.contains("vivo") || m.contains("iqoo")) {
             String brand = m.contains("iqoo") ? "iQOO" : "Vivo";
@@ -326,27 +313,15 @@ final class Prefs {
                     + "\u2192 Don't restrict.\n"
                     + "2. Settings \u2192 Apps \u2192 Special app "
                     + "access \u2192 Autostart \u2192 turn ON "
-                    + "Gatekeeper.\n"
-                    + "3. Settings \u2192 Apps \u2192 Gatekeeper "
-                    + "\u2192 Battery \u2192 Unrestricted "
-                    + "(or Not optimised), if shown.\n"
-                    + "4. Lock Gatekeeper in Recents: swipe down "
-                    + "on its card.";
+                    + "Gatekeeper.";
         }
         if (m.contains("samsung")) {
             return "On your Samsung:\n"
                     + "1. Settings \u2192 Apps \u2192 Gatekeeper "
                     + "\u2192 Battery \u2192 Unrestricted.\n"
                     + "2. Settings \u2192 Battery \u2192 Background "
-                    + "usage limits \u2192 remove Gatekeeper from "
-                    + "\u201cSleeping apps\u201d and \u201cDeep "
-                    + "sleeping apps\u201d if listed, then add it to "
-                    + "\u201cNever auto sleeping apps\u201d. "
-                    + "(Without this, the phone puts it back to "
-                    + "sleep in a few days.)\n"
-                    + "3. Settings \u2192 Apps \u2192 Gatekeeper "
-                    + "\u2192 turn OFF \u201cRemove permissions if "
-                    + "app is unused\u201d, if shown.";
+                    + "usage limits \u2192 add Gatekeeper to "
+                    + "\u201cNever auto sleeping apps\u201d.";
         }
         if (m.contains("tecno") || m.contains("infinix")
                 || m.contains("itel") || m.contains("transsion")) {
@@ -357,11 +332,7 @@ final class Prefs {
                     + "management \u2192 turn ON Gatekeeper.\n"
                     + "2. Settings \u2192 Apps \u2192 Gatekeeper "
                     + "\u2192 Battery \u2192 Allow background "
-                    + "activity (or Unrestricted).\n"
-                    + "3. Turn OFF \u201cStop app when idle\u201d "
-                    + "for Gatekeeper, if shown.\n"
-                    + "4. Lock Gatekeeper in Recents: swipe down "
-                    + "on its card.";
+                    + "activity (or Unrestricted).";
         }
         if (m.contains("honor") || m.contains("huawei")) {
             String brand = m.contains("huawei") ? "Huawei" : "Honor";
@@ -370,20 +341,11 @@ final class Prefs {
                     + "\u2192 Battery \u2192 App launch \u2192 "
                     + "turn OFF \u201cManage automatically\u201d, "
                     + "then turn ON Auto-launch, Secondary launch "
-                    + "and Run in background.\n"
-                    + "2. Lock Gatekeeper in Recents: swipe down "
-                    + "on its card.";
+                    + "and Run in background.";
         }
         return "On your phone:\n"
                 + "1. Settings \u2192 Apps \u2192 Gatekeeper "
-                + "\u2192 Battery \u2192 Unrestricted.\n"
-                + "2. Same Gatekeeper page \u2192 turn OFF "
-                + "\u201cPause app activity if unused\u201d / "
-                + "\u201cRemove permissions if unused\u201d, "
-                + "if shown.\n"
-                + "3. If your phone has an Auto-start / "
-                + "Auto-launch list in Settings, turn ON "
-                + "Gatekeeper there too.";
+                + "\u2192 Battery \u2192 Unrestricted.";
     }
 
     /**

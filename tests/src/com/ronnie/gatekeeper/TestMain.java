@@ -1416,45 +1416,58 @@ public class TestMain {
                     !Prefs.serviceEnabledInList(
                             pkg + "/.GateServiceFake", pkg, cls));
 
-            check("1.7 guidance Oppo",
+            check("1.8 guidance Oppo",
                     Prefs.autostartGuidance("OPPO").contains("App management"));
-            check("1.7 guidance Realme own label",
+            check("1.8 guidance Realme own label",
                     Prefs.autostartGuidance("realme").contains("your Realme")
                             && !Prefs.autostartGuidance("realme")
                                     .contains("Oppo"));
-            check("1.7 guidance OnePlus own label",
+            check("1.8 guidance OnePlus own label",
                     Prefs.autostartGuidance("OnePlus").contains("your OnePlus"));
-            check("1.7 guidance Xiaomi HyperOS",
+            check("1.8 guidance Xiaomi HyperOS",
                     Prefs.autostartGuidance("Xiaomi").contains("HyperOS")
                             && Prefs.autostartGuidance("Xiaomi")
                                     .contains("Manage apps"));
-            check("1.7 guidance Redmi label",
+            check("1.8 guidance Redmi label",
                     Prefs.autostartGuidance("Redmi Xiaomi")
                             .contains("your Redmi"));
-            check("1.7 guidance Poco label",
+            check("1.8 guidance Poco label",
                     Prefs.autostartGuidance("POCO Xiaomi")
                             .contains("your Poco"));
-            check("1.7 guidance Vivo",
+            check("1.8 guidance Vivo",
                     Prefs.autostartGuidance("vivo")
                             .contains("Background power consumption management"));
-            check("1.7 guidance iQOO label",
+            check("1.8 guidance iQOO label",
                     Prefs.autostartGuidance("iQOO vivo")
                             .contains("your iQOO"));
-            check("1.7 guidance Samsung never-sleeping",
+            check("1.8 guidance Samsung never-sleeping",
                     Prefs.autostartGuidance("samsung")
                             .contains("Never auto sleeping"));
-            check("1.7 guidance Tecno",
+            check("1.8 guidance Tecno",
                     Prefs.autostartGuidance("TECNO")
                             .contains("Phone Master"));
-            check("1.7 guidance Infinix label",
+            check("1.8 guidance Infinix label",
                     Prefs.autostartGuidance("Infinix")
                             .contains("your Infinix"));
-            check("1.7 guidance Honor",
+            check("1.8 guidance Honor",
                     Prefs.autostartGuidance("HONOR")
                             .contains("Run in background"));
-            check("1.7 guidance generic real path",
+            check("1.8 guidance generic real path",
                     Prefs.autostartGuidance("Google")
                             .contains("Unrestricted"));
+            check("1.8 guidance no optional extras",
+                    !Prefs.autostartGuidance("OPPO")
+                            .contains("Sleep standby")
+                            && !Prefs.autostartGuidance("OPPO")
+                                    .contains("Recents")
+                            && !Prefs.autostartGuidance("Xiaomi")
+                                    .contains("Recents")
+                            && !Prefs.autostartGuidance("vivo")
+                                    .contains("Recents")
+                            && !Prefs.autostartGuidance("samsung")
+                                    .contains("Remove permissions")
+                            && !Prefs.autostartGuidance("TECNO")
+                                    .contains("Stop app when idle"));
             check("v4.2 guidance null safe",
                     Prefs.autostartGuidance(null).length() > 0);
 
