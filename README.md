@@ -1,10 +1,12 @@
+<p align="center"><img src="logo.svg" width="160" alt="Gatekeeper logo"></p>
+
 # Gatekeeper
 
 Android app that gates Instagram and YouTube behind an intention-and-time prompt, blocks Reels/Shorts outside scrolling sessions, and enforces session and daily scrolling limits.
 
 ## Features
 
-- Intention prompt on every opening: Message / Create / Just scrolling (YouTube: Watch specific / Learn / Just scrolling), each with a session length (5–45 min; scrolling 5–20 min).
+- Intention prompt on every opening: Message/Story / Create / Just scrolling, 5–30 min (YouTube: Watch specific / Learn, 5–45 min). Scrolling sessions are 5–20 min on both apps.
 - Reels/Shorts blocked during non-scrolling sessions; profiles and channel pages remain browsable.
 - Whole app blocked for 45 minutes when any session ends. Instagram and YouTube are timed independently.
 - Daily scrolling limit per app: 0, 20 (default), or 30 minutes. Changes take effect immediately and cannot be changed again for 24 hours.
@@ -29,10 +31,10 @@ Gatekeeper is a single AccessibilityService plus a dashboard activity, written i
 
 ## Install
 
-1. Download [`Gatekeeper.apk`](https://github.com/luckynyt95/Gatekeeper/releases/latest) from the latest release and install it (allow "Install unknown apps" if prompted), or build from source (see Build below).
+1. Download the APK (for example `Gatekeeper_v1.8.apk`) from the [latest release](https://github.com/luckynyt95/Gatekeeper/releases/latest) and install it (allow "Install unknown apps" if prompted), or build from source (see Build below).
 2. Open Gatekeeper and follow the setup guide to enable its Accessibility service. If the toggle is greyed out: Settings → Apps → Gatekeeper → ⋮ → "Allow restricted settings".
 3. Leave any "Shortcut" / accessibility-button toggle off; Gatekeeper does not use it.
-4. If the gate stops appearing, exempt Gatekeeper from battery optimization so the service is not killed in the background.
+4. Complete the battery step in the setup guide (the essential keep-alive setting for your phone brand), so the service is not killed in the background.
 
 Updates install over earlier versions and retain settings and streaks.
 
@@ -41,7 +43,7 @@ Updates install over earlier versions and retain settings and streaks.
 Requirements: JDK 17, Android platform 34, build-tools 34.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, then:
 
 ```sh
-./build.sh        # produces Gatekeeper.apk
+bash build.sh        # produces Gatekeeper.apk
 bash tests/run.sh # JVM unit tests
 ```
 
