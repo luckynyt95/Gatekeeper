@@ -1,0 +1,1 @@
+Initial public release. Intention gate for Instagram and YouTube, Reels/Shorts blocking outside scrolling sessions, daily scrolling limit, 45-minute session lock, no-scrolling streaks and weekly report. Zero permissions, fully offline.
