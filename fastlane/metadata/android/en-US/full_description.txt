@@ -1,7 +1,7 @@
 Gatekeeper prevents doomscrolling before it starts. Every time Instagram or YouTube opens, it asks one question: "What are you here for?"
 
-• Message/Story or Post/create — Reels and Shorts are completely blocked.
-• Just scrolling — choose 5–20 minutes, capped at 20 minutes per day (or zero).
+• Instagram Message/Story or Post/create (5–30 min), YouTube Watch specific or Learn (5–45 min) — Reels and Shorts are completely blocked.
+• Just scrolling — choose 5–20 minutes, daily limit 0, 20 (default), or 30 minutes per app.
 • Session over — the app locks for 45 minutes. No snooze, no extensions.
 
 Track no-scrolling streaks and share a weekly report.
