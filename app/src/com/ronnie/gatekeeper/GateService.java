@@ -1635,7 +1635,8 @@ public class GateService extends AccessibilityService {
                 LinearLayout.LayoutParams.WRAP_CONTENT), 0, Ui.dp(this, 4), 0, Ui.dp(this, 16)));
 
         // Time chips for EVERY choice: scrolling exactly
-        // 5/10/15/20; real reasons 5/10/15/20/30/45. Six chip
+        // 5/10/15/20; Instagram real reasons 5/10/15/20/30,
+        // YouTube real reasons up to 45. Six chip
         // views; refresh relabels/hides them per intention, and
         // each intention family remembers its own last pick.
         final int[] scrollMinutes = {prefs.lastMinutes(app)};
@@ -1683,7 +1684,7 @@ public class GateService extends AccessibilityService {
             status.setAlpha(statusAlpha);
             status.setText(statusAlpha > 0f
                     ? statusLine(app, refreshNow) : "");
-            int[] options = Prefs.optionsFor(intention);
+            int[] options = Prefs.optionsFor(app, intention);
             int[] selected = scrolling ? scrollMinutes : realMinutes;
             long allowedMs = prefs.maxSessionMs(app, intention, refreshNow);
             int allowedMin = (int) (allowedMs / 60_000);
@@ -1734,7 +1735,7 @@ public class GateService extends AccessibilityService {
             Ui.springy(chipViews[i], v -> {
                 if (!chipViews[index].isEnabled()) return;
                 int intention = pager.current();
-                int[] options = Prefs.optionsFor(intention);
+                int[] options = Prefs.optionsFor(app, intention);
                 if (index >= options.length) return;
                 if (intention == Prefs.INTENT_SCROLL) {
                     scrollMinutes[0] = options[index];

@@ -63,7 +63,7 @@ final class Prefs {
             {"🎯", "📚", "🌀"},   // YouTube
     };
     static final String[][] INTENT_LABEL = {
-            {"Message someone", "Post / create", "Just scrolling"},
+            {"Message/Story", "Post / create", "Just scrolling"},
             {"Watch something specific", "Learn something", "Just scrolling"},
     };
 
@@ -76,9 +76,12 @@ final class Prefs {
     // The whole rulebook, in numbers.
     /** Scrolling choices, exactly these chips. */
     static final int[] SESSION_OPTIONS_MIN = {5, 10, 15, 20};
-    /** Message/Create (YT: Specific/Learn) choices. */
+    /** Instagram Message/Story/Create choices: max 30 minutes. */
+    static final int[] IG_REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20, 30};
+    /** YouTube Specific/Learn choices: max 45 minutes. */
     static final int[] REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20, 30, 45};
     static final int SCROLL_SESSION_MAX_MIN = 20;
+    static final int IG_REAL_SESSION_MAX_MIN = 30;
     static final int REAL_SESSION_MAX_MIN = 45;
     /** Preselected Message/Create (YT: Specific/Learn) time. */
     static final int DEFAULT_REAL_SESSION_MIN = 30;
@@ -404,10 +407,18 @@ final class Prefs {
         return clamp(sp.getInt(stateKey(app, "last_intention"),
                 INTENT_FIRST), 0, 2);
     }
-    /** Options for an intention: scrolling vs real reasons. */
-    static int[] optionsFor(int intention) {
-        return intention == INTENT_SCROLL
-                ? SESSION_OPTIONS_MIN : REAL_SESSION_OPTIONS_MIN;
+    /** Options for an app + intention. Instagram real reasons
+     *  cap at 30 minutes; YouTube real reasons cap at 45. */
+    static int[] optionsFor(int app, int intention) {
+        if (intention == INTENT_SCROLL) return SESSION_OPTIONS_MIN;
+        return app == APP_INSTAGRAM
+                ? IG_REAL_SESSION_OPTIONS_MIN
+                : REAL_SESSION_OPTIONS_MIN;
+    }
+
+    static int realSessionMaxMin(int app) {
+        return app == APP_INSTAGRAM
+                ? IG_REAL_SESSION_MAX_MIN : REAL_SESSION_MAX_MIN;
     }
 
     int lastMinutes(int app) {
@@ -418,12 +429,12 @@ final class Prefs {
         String key = stateKey(app, intention == INTENT_SCROLL
                 ? "last_minutes" : "last_real_minutes");
         int v = sp.getInt(key, 0);
-        for (int opt : optionsFor(intention)) if (opt == v) return v;
+        for (int opt : optionsFor(app, intention)) if (opt == v) return v;
         return intention == INTENT_SCROLL ? 10 : DEFAULT_REAL_SESSION_MIN;
     }
 
     void recordLastChoice(int app, int intention, int minutes) {
-        int[] options = optionsFor(intention);
+        int[] options = optionsFor(app, intention);
         int chosen = options[0];
         for (int opt : options) {
             if (opt <= minutes) chosen = opt;
@@ -531,12 +542,13 @@ final class Prefs {
      * during the whole-app block. Scrolling also clamps to the
      * 20-minute session cap and today's remaining scrolling
      * budget (zero after the daily scrolling cap). Real reasons
-     * clamp to 45 minutes and have no daily cap.
+     * clamp to 30 minutes on Instagram, 45 on YouTube,
+     * and have no daily cap.
      */
     long maxSessionMs(int app, int intention, long nowMs) {
         if (appBlockActive(app, nowMs)) return 0;
         if (intention != INTENT_SCROLL) {
-            return REAL_SESSION_MAX_MIN * 60_000L;
+            return realSessionMaxMin(app) * 60_000L;
         }
         return Math.min(SCROLL_SESSION_MAX_MIN * 60_000L,
                 scrollRemainingMs(app, nowMs));
@@ -587,7 +599,8 @@ final class Prefs {
      * picks a time: scrolling clamps to 20 minutes and today's
      * remaining scrolling budget (refused during the whole-app
      * block / after the daily scrolling cap); real reasons clamp
-     * to 45 minutes with no daily cap.
+     * to 30 minutes on Instagram, 45 on YouTube, with
+     * no daily cap.
      */
     boolean startSessionMs(int app, int intention, long durationMs,
                            long nowMs) {

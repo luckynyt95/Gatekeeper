@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
             c.addView(big, topMargin(10));
             c.addView(bodyText(
                     "Every time you open Instagram or YouTube, "
-                            + "Gatekeeper asks why — Message, Create, "
+                            + "Gatekeeper asks why — Message/Story, Create, "
                             + "or Just scrolling — and you pick a time.\n\n"
                             + "Reels/Shorts open only if you pick "
                             + "scrolling (5–20 min, with a daily limit "
@@ -238,7 +238,7 @@ public class MainActivity extends Activity {
             Ui.center(q);
             demo.addView(q, topMargin(8));
             TextView opts = Ui.text(this,
-                    "\uD83D\uDCAC Message   \u00B7   "
+                    "\uD83D\uDCAC Message/Story   \u00B7   "
                             + "\uD83C\uDFA8 Create   \u00B7   "
                             + "\uD83C\uDF00 Scrolling",
                     15, Ui.TEXT, true);

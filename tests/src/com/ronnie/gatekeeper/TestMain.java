@@ -14,8 +14,8 @@ import java.util.Map;
  * When ANY picked time runs out, the WHOLE app is blocked for
  * 45 minutes (v4.3); no entry during the block, then gate again.
  * The daily scrolling cap, once chosen, locks for 24 hours.
- * Message/create (YT: specific/learn): 5/10/15/20/30/45 min
- * (30 preselected). Scrolling: 5/10/15/20 min; daily cap
+ * Instagram Message/Story/Create: 5/10/15/20/30 min.
+ * YouTube specific/learn: 5/10/15/20/30/45 min (30 preselected). Scrolling: 5/10/15/20 min; daily cap
  * (default 20, choice 0/20/30)
  * blocks Reels/Shorts till midnight. Leaving pauses any session
  * clock. Apps independent. No in-app disable/pause switch.
@@ -62,10 +62,15 @@ public class TestMain {
             eq("chip 10", Prefs.SESSION_OPTIONS_MIN[1], 10);
             eq("chip 15", Prefs.SESSION_OPTIONS_MIN[2], 15);
             eq("chip 20", Prefs.SESSION_OPTIONS_MIN[3], 20);
-            eq("six real-reason chips", Prefs.REAL_SESSION_OPTIONS_MIN.length, 6);
-            eq("real chip 5", Prefs.REAL_SESSION_OPTIONS_MIN[0], 5);
-            eq("real chip 30", Prefs.REAL_SESSION_OPTIONS_MIN[4], 30);
-            eq("real chip 45", Prefs.REAL_SESSION_OPTIONS_MIN[5], 45);
+            eq("five IG real-reason chips",
+                    Prefs.IG_REAL_SESSION_OPTIONS_MIN.length, 5);
+            eq("IG real chip max 30",
+                    Prefs.IG_REAL_SESSION_OPTIONS_MIN[4], 30);
+            eq("six YT real-reason chips", Prefs.REAL_SESSION_OPTIONS_MIN.length, 6);
+            eq("YT real chip 45", Prefs.REAL_SESSION_OPTIONS_MIN[5], 45);
+            check("IG message card label Message/Story",
+                    Prefs.INTENT_LABEL[IG][Prefs.INTENT_FIRST]
+                            .equals("Message/Story"));
             eq("v4.3 whole-app block is 45 min", Prefs.APP_BLOCK_MIN, 45);
         }
 
@@ -103,20 +108,23 @@ public class TestMain {
             eq("block ends by itself -> FREE",
                     p.reconcileState(IG, t0 + 55 * MIN), Prefs.STATE_FREE);
             eq("no scrolling counted", p.scrollUsedTodayMs(IG, t0), 0);
-            check("create 45 starts after block",
-                    p.startSession(IG, Prefs.INTENT_SECOND, 45,
+            check("create 30 starts after block",
+                    p.startSession(IG, Prefs.INTENT_SECOND, 30,
                             t0 + 55 * MIN));
             eq("create time up -> BLOCKED",
-                    p.reconcileState(IG, t0 + 100 * MIN), Prefs.STATE_BLOCKED);
+                    p.reconcileState(IG, t0 + 85 * MIN), Prefs.STATE_BLOCKED);
             eq("block ends again -> FREE",
                     p.reconcileState(IG, t0 + 145 * MIN), Prefs.STATE_FREE);
-            eq("maxSession real reason 45m",
+            eq("maxSession IG real reason 30m",
                     p.maxSessionMs(IG, Prefs.INTENT_FIRST, t0 + 145 * MIN),
+                    30 * MIN);
+            eq("maxSession YT real reason 45m",
+                    p.maxSessionMs(YT, Prefs.INTENT_FIRST, t0 + 145 * MIN),
                     45 * MIN);
-            check("real session clamps to 45",
+            check("IG real session clamps to 30",
                     p.startSession(IG, Prefs.INTENT_FIRST, 120,
                             t0 + 145 * MIN)
-                            && p.sessionPlannedMin(IG) == 45);
+                            && p.sessionPlannedMin(IG) == 30);
         }
 
         // ---- 3. Scrolling cycle: pick -> time up -> 45 block -> again
@@ -226,18 +234,18 @@ public class TestMain {
         {
             Map<String, Object> disk = new HashMap<>();
             Prefs p = new Prefs(new Context(disk));
-            long t = t0;
-            for (int i = 0; i < 8; i++) {
-                check("message 45m round " + i + " starts",
-                        p.startSession(IG, Prefs.INTENT_FIRST, 45, t));
+            long t = at(2026, 12, 14, 6, 0);
+            for (int i = 0; i < 12; i++) {
+                check("message 30m round " + i + " starts",
+                        p.startSession(IG, Prefs.INTENT_FIRST, 30, t));
                 eq("round " + i + " time up -> BLOCKED",
-                        p.reconcileState(IG, t + 45 * MIN),
+                        p.reconcileState(IG, t + 30 * MIN),
                         Prefs.STATE_BLOCKED);
                 check("round " + i + " block imposed",
-                        p.appBlockActive(IG, t + 45 * MIN));
+                        p.appBlockActive(IG, t + 30 * MIN));
                 eq("round " + i + " block ends -> FREE",
-                        p.reconcileState(IG, t + 90 * MIN), Prefs.STATE_FREE);
-                t += 90 * MIN;
+                        p.reconcileState(IG, t + 75 * MIN), Prefs.STATE_FREE);
+                t += 75 * MIN;
             }
             eq("6h messaging tracked", p.trackedMs(
                     Prefs.dayKeyForMs(t0), IG, Prefs.INTENT_FIRST), 6 * HOUR);
@@ -344,8 +352,8 @@ public class TestMain {
             eq("scrolling minutes clamped to chip world",
                     p.lastMinutes(IG), 20);
             p.recordLastChoice(IG, Prefs.INTENT_FIRST, 45);
-            eq("last real minutes 45",
-                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 45);
+            eq("IG last real minutes capped at 30",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 30);
             eq("real pick does not disturb scrolling pick",
                     p.lastMinutes(IG), 20);
             p.recordLastChoice(YT, Prefs.INTENT_SECOND, 30);
@@ -787,16 +795,18 @@ public class TestMain {
 
             // Real-reason time tracked; timed, leaving pauses.
             long mon = at(2026, 12, 14, 10, 0);
+            int firstMin = Prefs.realSessionMaxMin(app);
+            int leaveAfter = app == IG ? 29 : 40;
             check(tag + " track: first intention starts",
-                    p.startSession(app, Prefs.INTENT_FIRST, 45, mon));
+                    p.startSession(app, Prefs.INTENT_FIRST, firstMin, mon));
             p.reconcileState(app, mon + 25 * MIN); // checkpoint
             eq(tag + " track: 25m first intention",
                     p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
                     25 * MIN);
-            p.pauseSession(app, mon + 40 * MIN);
-            eq(tag + " track: 40m after leaving",
+            p.pauseSession(app, mon + leaveAfter * MIN);
+            eq(tag + " track: tracked after leaving",
                     p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
-                    40 * MIN);
+                    leaveAfter * MIN);
             eq(tag + " track: no scrolling from real reason",
                     p.trackedMs("2026-12-14", app, Prefs.INTENT_SCROLL), 0);
 
@@ -825,15 +835,17 @@ public class TestMain {
                     30 * MIN);
             check(tag + " track: cap day counted",
                     p.capReachedDay("2026-12-14", app));
-            eq(tag + " track: day total 85m",
-                    p.dayTotalMs("2026-12-14", app), 85 * MIN);
+            eq(tag + " track: day total",
+                    p.dayTotalMs("2026-12-14", app),
+                    (leaveAfter + 45) * MIN);
             eq(tag + " track: other app untouched",
                     p.dayTotalMs("2026-12-14", 1 - app), 0);
 
             // Persistence across restart.
             Prefs p2 = new Prefs(new Context(disk));
             eq(tag + " track: survives restart",
-                    p2.dayTotalMs("2026-12-14", app), 85 * MIN);
+                    p2.dayTotalMs("2026-12-14", app),
+                    (leaveAfter + 45) * MIN);
         }
 
         // ---- v3.4 weekly comparison math (both apps)
@@ -866,19 +878,21 @@ public class TestMain {
                 Map<String, Object> disk = new HashMap<>();
                 Prefs p = new Prefs(new Context(disk));
                 p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
-                // Last week (Tue Dec 8): 60m first intention
-                // (45m picked, 45m block, 15m picked).
+                // Last week (Tue Dec 8): max picked, 45m block,
+                // then 15m picked. IG max 30, YT max 45.
+                int firstMin = Prefs.realSessionMaxMin(app);
+                int leaveAfter = app == IG ? 29 : 40;
                 long lastTue = at(2026, 12, 8, 10, 0);
-                p.startSession(app, Prefs.INTENT_FIRST, 45, lastTue);
-                p.reconcileState(app, lastTue + 45 * MIN);
+                p.startSession(app, Prefs.INTENT_FIRST, firstMin, lastTue);
+                p.reconcileState(app, lastTue + firstMin * MIN);
                 p.startSession(app, Prefs.INTENT_FIRST, 15,
                         lastTue + 90 * MIN);
                 p.pauseSession(app, lastTue + 105 * MIN);
                 // This week Mon 40m + Wed scrolling; cap is
                 // 30/day, so Wed: 20 scroll + block + 10 scroll.
                 long mon = at(2026, 12, 14, 10, 0);
-                p.startSession(app, Prefs.INTENT_FIRST, 45, mon);
-                p.pauseSession(app, mon + 40 * MIN);
+                p.startSession(app, Prefs.INTENT_FIRST, firstMin, mon);
+                p.pauseSession(app, mon + leaveAfter * MIN);
                 long wed = at(2026, 12, 16, 10, 0);
                 p.startSession(app, Prefs.INTENT_SCROLL, 20, wed);
                 p.reconcileState(app, wed + 20 * MIN);
@@ -886,21 +900,24 @@ public class TestMain {
                 p.reconcileState(app, wed + 75 * MIN);
                 long thisWeek = Prefs.weekStartMs(mon);
                 long lastWeek = Prefs.weekStartMs(thisWeek - 1);
-                eq(tag + " week: this week 70m",
-                        p.weekTotalMs(app, thisWeek), 70 * MIN);
-                eq(tag + " week: last week 60m",
-                        p.weekTotalMs(app, lastWeek), 60 * MIN);
-                eq(tag + " week: +17% vs last week",
+                eq(tag + " week: this week total",
+                        p.weekTotalMs(app, thisWeek),
+                        (leaveAfter + 30) * MIN);
+                eq(tag + " week: last week total",
+                        p.weekTotalMs(app, lastWeek),
+                        (firstMin + 15) * MIN);
+                eq(tag + " week: change vs last week",
                         Prefs.weekChangePct(p.weekTotalMs(app, thisWeek),
-                                p.weekTotalMs(app, lastWeek)), 17);
-                eq(tag + " week: first-intention split 40m",
+                                p.weekTotalMs(app, lastWeek)),
+                        app == IG ? 31 : 17);
+                eq(tag + " week: first-intention split",
                         p.weekIntentionMs(app, Prefs.INTENT_FIRST, thisWeek),
-                        40 * MIN);
+                        leaveAfter * MIN);
                 eq(tag + " week: scrolling split 30m",
                         p.weekIntentionMs(app, Prefs.INTENT_SCROLL, thisWeek),
                         30 * MIN);
                 long[] bars = p.weekDayTotalsMs(app, thisWeek);
-                eq(tag + " week: Mon bar 40m", bars[0], 40 * MIN);
+                eq(tag + " week: Mon bar", bars[0], leaveAfter * MIN);
                 eq(tag + " week: Tue bar 0", bars[1], 0);
                 eq(tag + " week: Wed bar 30m", bars[2], 30 * MIN);
                 eq(tag + " week: Sun bar 0", bars[6], 0);
@@ -976,8 +993,12 @@ public class TestMain {
                    .append(p.lastMinutes(app)).append(';');
                 sig.append(p.maxSessionMs(app, Prefs.INTENT_SCROLL, t) / MIN)
                    .append(',')
-                   .append(p.maxSessionMs(app, Prefs.INTENT_FIRST, t) / MIN)
+                   .append(Math.min(30,
+                           p.maxSessionMs(app, Prefs.INTENT_FIRST, t) / MIN))
                    .append(';');
+                eq(tag + " audit: real-reason max",
+                        p.maxSessionMs(app, Prefs.INTENT_FIRST, t) / MIN,
+                        Prefs.realSessionMaxMin(app));
                 // Every intention: timed, expiry -> 45m whole block,
                 // no entry, block ends by itself. Reels/Shorts
                 // allowed ONLY while scrolling: Message/Create and
