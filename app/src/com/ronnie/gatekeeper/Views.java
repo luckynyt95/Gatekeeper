@@ -42,7 +42,7 @@ final class Views {
         AnimatedBackground(Context c, Ui.Theme theme) {
             super(c);
             this.theme = theme;
-            int n = 26;
+            int n = 16;
             px = new float[n]; py = new float[n]; pr = new float[n]; ps = new float[n];
             for (int i = 0; i < n; i++) {
                 px[i] = rnd.nextFloat();
@@ -56,7 +56,7 @@ final class Views {
             super.onAttachedToWindow();
             if (startMs == 0) startMs = System.currentTimeMillis();
             running = true;
-            postInvalidateDelayed(33);
+            postInvalidateDelayed(50);
         }
 
         @Override protected void onDetachedFromWindow() {
@@ -164,7 +164,7 @@ final class Views {
                 paint.setShader(null);
             }
 
-            if (running) postInvalidateDelayed(33);
+            if (running) postInvalidateDelayed(50);
         }
     }
 

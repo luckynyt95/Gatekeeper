@@ -79,7 +79,7 @@ final class ShortFormDetector {
         Node add(Node child) { children.add(child); return this; }
     }
 
-    static final int MAX_NODES = 1600;
+    static final int MAX_NODES = 1100;
     static final int MAX_DEPTH = 24;
     /** Below this many visible nodes a scan proves nothing. */
     static final int MIN_CONCLUSIVE_NODES = 12;
@@ -215,6 +215,19 @@ final class ShortFormDetector {
 
     private ShortFormDetector() {}
 
+    /** Viewer/player-specific marker; snapshot can stop early. */
+    static boolean isStrongMarker(int app, String viewId,
+                                  String className) {
+        String id = idSuffix(viewId == null ? "" : viewId);
+        if (containsAny(id, THUMBNAIL_ID)) return false;
+        if (app == Prefs.APP_INSTAGRAM
+                && containsAny(id, STORY_ID)) return false;
+        return containsAny(id, STRONG_ID[app])
+                || containsAny(lettersOnly(
+                        className == null ? "" : className),
+                        STRONG_CLASS[app]);
+    }
+
     private static String idSuffix(String viewId) {
         String s = viewId.toLowerCase(Locale.US);
         int slash = s.lastIndexOf('/');
@@ -296,6 +309,14 @@ final class ShortFormDetector {
         boolean previewMenu = false;
         boolean audioControl = false;
         boolean videoSurface = false;
+        boolean audioAttribution = false;
+        Set<String> menuActions = new HashSet<>();
+        // Signals from nodes not reported visible (the preview
+        // card can sit under its action menu): only trusted
+        // during a long-press preview watch.
+        boolean anyAudio = false;
+        boolean anyVideo = false;
+        Set<String> anyMenuActions = new HashSet<>();
         ArrayDeque<Frame> stack = new ArrayDeque<>();
         stack.push(new Frame(root, 0, false, false));
         while (!stack.isEmpty() && visited < MAX_NODES) {
@@ -307,6 +328,22 @@ final class ShortFormDetector {
 
             boolean excluded = f.excluded
                     || containsAny(id, EXCLUDED_CONTAINER);
+
+            if (app == Prefs.APP_INSTAGRAM) {
+                if (containsAny(id, AUDIO_ID)
+                        || desc.contains("mute")
+                        || desc.contains("original audio")) {
+                    anyAudio = true;
+                }
+                if (containsAny(id, VIDEO_ID)
+                        || containsAny(cls, VIDEO_CLASS)) {
+                    anyVideo = true;
+                }
+                for (String action : new String[]{"like", "share",
+                        "view profile", "repost"}) {
+                    if (desc.equals(action)) anyMenuActions.add(action);
+                }
+            }
 
             if (f.node.visible) {
                 visibleVisited++;
@@ -334,6 +371,19 @@ final class ShortFormDetector {
                             || desc.equals("view profile")
                             || desc.equals("repost")) {
                         previewMenu = true;
+                    }
+                    for (String action : new String[]{"like",
+                            "share", "view profile", "repost"}) {
+                        if (desc.equals(action)) {
+                            menuActions.add(action);
+                            previewMenu = true;
+                        }
+                    }
+                    if (desc.contains("original audio")
+                            || id.contains("audio_attribution")
+                            || id.contains("music_attribution")
+                            || id.contains("audio_track")) {
+                        audioAttribution = true;
                     }
                     if (containsAny(id, AUDIO_ID)
                             || desc.contains("mute")
@@ -398,8 +448,18 @@ final class ShortFormDetector {
         // without playing media), feed playback (playing media
         // without preview/menu structure), and story previews
         // never flag here.
-        if (app == Prefs.APP_INSTAGRAM && !storySurface) {
+        if (app == Prefs.APP_INSTAGRAM) {
             boolean playing = audioControl || videoSurface;
+            // Screenshot state: preview card (original-audio
+            // attribution + mute) with the Like / Share / View
+            // profile / Repost menu. Two menu actions plus audio
+            // attribution is that state even when container IDs
+            // are unknown; it requires the watch or a preview
+            // container so feed posts (like/share + audio) and
+            // stories never flag.
+            boolean menuState = menuActions.size() >= 2
+                    && (audioAttribution || audioControl)
+                    && (previewWatch || previewContainer);
             boolean previewPlaying =
                     (previewContainer && playing
                             && (previewMenu || audioControl
@@ -407,8 +467,13 @@ final class ShortFormDetector {
                     || (previewMenu && audioControl
                             && (videoSurface || previewWatch))
                     || (previewWatch && previewMenu && playing)
-                    || (previewWatch && audioControl && videoSurface);
-            if (previewPlaying) return 1;
+                    || (previewWatch && audioControl && videoSurface)
+                    || menuState
+                    || (previewWatch && anyMenuActions.size() >= 2
+                            && anyAudio && (anyVideo || previewMenu));
+            if (previewPlaying && (!storySurface || menuState)) {
+                return 1;
+            }
         }
         // Browsing a profile/channel never flags on weak evidence:
         // its grid, tabs and thumbnails are full of clips/shorts

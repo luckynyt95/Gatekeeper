@@ -804,7 +804,7 @@ final class Prefs {
             accrueTime(app, intention, runningSince, expiryMs, true);
             return finishSession(app, intention, expiryMs, nowMs);
         }
-        if (elapsed >= 5_000) {
+        if (elapsed >= 10_000) {
             // commit(), not apply(): an async checkpoint lost to a
             // process kill would refund already-spent time on
             // reconnect (pauseStaleSession keeps stored remaining).

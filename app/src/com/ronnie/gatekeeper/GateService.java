@@ -629,7 +629,7 @@ public class GateService extends AccessibilityService {
      * deadline always stands.
      */
     private void scheduleShortFormScan(int app) {
-        scheduleShortFormScan(app, 150, 250);
+        scheduleShortFormScan(app, 200, 350);
     }
 
     /** Fast re-check after taps / gate START / tab selection. */
@@ -641,8 +641,9 @@ public class GateService extends AccessibilityService {
                                        long minIntervalMs) {
         if (overlayKind == OVERLAY_GATE
                 || overlayKind == OVERLAY_CELEBRATE
+                || overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_APP_BLOCK) {
-            return; // he can't navigate under these; nothing to check
+            return; // covered already; scanning only adds lag
         }
         long now = System.currentTimeMillis();
         long sinceLast = now - lastScanAtMs[app];
@@ -668,6 +669,7 @@ public class GateService extends AccessibilityService {
         if (!isForeground(app) || overlaySuppressed) return;
         if (overlayKind == OVERLAY_GATE
                 || overlayKind == OVERLAY_CELEBRATE
+                || overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_APP_BLOCK) return;
         // Scan EVERY application window of the guarded app, not
         // just the active/focused one: the long-press preview is
@@ -732,9 +734,25 @@ public class GateService extends AccessibilityService {
                     && !shortFormAllowed(app, lastScanAtMs[app]);
             int verdict = -1;
             boolean inconclusive = false;
+            // Smallest window first: the preview window is
+            // checked before the full grid behind it, and a
+            // positive verdict stops the scan entirely.
+            java.util.Collections.sort(roots, (a, b) -> {
+                android.graphics.Rect ra =
+                        new android.graphics.Rect();
+                android.graphics.Rect rb =
+                        new android.graphics.Rect();
+                try { a.getBoundsInScreen(ra); }
+                catch (Exception ignored) {}
+                try { b.getBoundsInScreen(rb); }
+                catch (Exception ignored) {}
+                long areaA = (long) ra.width() * ra.height();
+                long areaB = (long) rb.width() * rb.height();
+                return Long.compare(areaA, areaB);
+            });
             for (AccessibilityNodeInfo root : roots) {
                 int v = ShortFormDetector.scan(app,
-                        snapshotTree(root), previewWatch);
+                        snapshotTree(app, root), previewWatch);
                 if (v == 1) { verdict = 1; break; }
                 if (v == 0) verdict = 0;
                 else inconclusive = true;
@@ -792,12 +810,16 @@ public class GateService extends AccessibilityService {
      * whole node budget inside one feed branch and never reach
      * them.
      */
-    private ShortFormDetector.Node snapshotTree(AccessibilityNodeInfo root) {
+    private ShortFormDetector.Node snapshotTree(int app,
+            AccessibilityNodeInfo root) {
         ShortFormDetector.Node rootNode = snapshotNode(root);
         ArrayDeque<Object[]> stack = new ArrayDeque<>();
         stack.add(new Object[]{root, rootNode, 0});
         int visited = 0;
-        while (!stack.isEmpty() && visited < ShortFormDetector.MAX_NODES) {
+        boolean strongFound = ShortFormDetector.isStrongMarker(
+                app, rootNode.viewId, rootNode.className);
+        while (!stack.isEmpty() && !strongFound
+                && visited < ShortFormDetector.MAX_NODES) {
             Object[] frame = stack.poll();
             AccessibilityNodeInfo info = (AccessibilityNodeInfo) frame[0];
             ShortFormDetector.Node node = (ShortFormDetector.Node) frame[1];
@@ -818,6 +840,12 @@ public class GateService extends AccessibilityService {
                 try { child = info.getChild(i); } catch (Exception ignored) {}
                 if (child == null) continue;
                 ShortFormDetector.Node childNode = snapshotNode(child);
+                if (childNode.visible
+                        && ShortFormDetector.isStrongMarker(app,
+                                childNode.viewId,
+                                childNode.className)) {
+                    strongFound = true;
+                }
                 node.add(childNode);
                 stack.add(new Object[]{child, childNode, depth + 1});
             }
@@ -850,8 +878,23 @@ public class GateService extends AccessibilityService {
             CharSequence c = info.getClassName();
             if (c != null) cls = c.toString();
         } catch (Exception ignored) {}
+        // Content descriptions are the priciest per-node call;
+        // only controls that can carry a structural signal are
+        // asked. Layout containers never carry one.
+        String clsLow = cls.toLowerCase(Locale.US);
+        String idLow = id.toLowerCase(Locale.US);
+        boolean descWorth = clsLow.contains("text")
+                || clsLow.contains("image")
+                || clsLow.contains("button")
+                || idLow.contains("menu") || idLow.contains("audio")
+                || idLow.contains("mute") || idLow.contains("story")
+                || idLow.contains("reel") || idLow.contains("clips")
+                || idLow.contains("shorts")
+                || idLow.contains("preview")
+                || idLow.contains("context");
         try {
-            CharSequence d = info.getContentDescription();
+            CharSequence d = descWorth
+                    ? info.getContentDescription() : null;
             if (d != null) {
                 String dl = d.toString().toLowerCase(Locale.US);
                 // Keep ONLY structural control mentions
@@ -864,6 +907,8 @@ public class GateService extends AccessibilityService {
                         || dl.contains("original audio")
                         || dl.equals("view profile")
                         || dl.equals("repost")
+                        || dl.equals("like")
+                        || dl.equals("share")
                         || dl.startsWith("story")
                         || dl.contains("view story")) {
                     desc = dl;
@@ -1038,7 +1083,7 @@ public class GateService extends AccessibilityService {
                     appForeground[wasApp] = false;
                     prefs.pauseSession(wasApp, now);
                 }
-            } else {
+            } else if (tickCount % 4 == 0) {
                 refreshOverlayParamsIfChanged();
             }
         }
@@ -1071,10 +1116,10 @@ public class GateService extends AccessibilityService {
         // and no gate/popup covers it: entering Reels/Shorts by
         // autoplay/swipe may fire no click/scroll. Faster when
         // Reels/Shorts are not allowed.
-        long scanEveryMs = 1_500;
+        long scanEveryMs = 2_000;
         for (int app = 0; app < Prefs.APP_COUNT; app++) {
             if (appForeground[app] && !shortFormAllowed(app, now)) {
-                scanEveryMs = 700;
+                scanEveryMs = 900;
                 break;
             }
         }
@@ -1119,7 +1164,8 @@ public class GateService extends AccessibilityService {
             }
 
             // Live scrolling-card status on the gate.
-            if (overlayKind == OVERLAY_GATE && overlayApp == app) {
+            if (overlayKind == OVERLAY_GATE && overlayApp == app
+                    && tickCount % 4 == 0) {
                 if (gateScrollSub != null) {
                     gateScrollSub.setText(scrollCardSub(app, now));
                 }
@@ -1593,29 +1639,22 @@ public class GateService extends AccessibilityService {
             gateRefresh = null;
                 return;
         }
-        // Grand staggered entrance: content children rise in sequence.
-        View content = root.getChildAt(1);
-        if (content instanceof ScrollView
-                && ((ScrollView) content).getChildAt(0)
-                        instanceof LinearLayout) {
-            LinearLayout col = (LinearLayout)
-                    ((ScrollView) content).getChildAt(0);
-            for (int i = 0; i < col.getChildCount(); i++) {
-                View child = col.getChildAt(i);
-                child.setAlpha(0f);
-                child.setTranslationY(Ui.dp(this, 56));
-                child.animate().alpha(1f).translationY(0f)
-                        .setStartDelay(90L + i * 85L)
-                        .setDuration(520)
-                        .setInterpolator(new DecelerateInterpolator())
-                        .start();
-            }
-        }
+        // Fast fade only: content is readable immediately and
+        // nothing staggers in behind the user's tap.
+        root.setAlpha(0f);
+        root.animate().alpha(1f).setDuration(140)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
     }
 
     private void dismissOverlay() {
         if (overlayRoot != null && wm != null) {
-            try { wm.removeView(overlayRoot); } catch (Exception ignored) {}
+            overlayRoot.animate().cancel();
+            try { wm.removeViewImmediate(overlayRoot); }
+            catch (Exception ignored) {
+                try { wm.removeView(overlayRoot); }
+                catch (Exception ignored2) {}
+            }
         }
         overlayRoot = null;
         overlayApp = -1;

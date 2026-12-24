@@ -1460,6 +1460,52 @@ public class TestMain {
                     ShortFormDetector.scan(IG, previewCard, true), 1);
             eq("IG preview card alone without watch not flagged",
                     ShortFormDetector.scan(IG, previewCard), -1);
+            // Screenshot state, unknown container IDs: menu
+            // actions as descriptions + original-audio header,
+            // no video-surface class, story tray behind it in
+            // the same tree. Must flag during the watch.
+            ShortFormDetector.Node shotState = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/story_tray",
+                            "", ""),
+                    node("com.instagram.android:id/media_header",
+                            "", "original audio"),
+                    node("com.instagram.android:id/media_container",
+                            "", "",
+                            node("", "", "original audio"),
+                            node("", "android.widget.ImageView",
+                                    "mute")),
+                    node("", "LinearLayout", "",
+                            node("", "", "like"),
+                            node("", "", "share"),
+                            node("", "", "view profile"),
+                            node("", "", "repost"))));
+            eq("IG screenshot preview state flagged in watch",
+                    ShortFormDetector.scan(IG, shotState, true), 1);
+            // Same menu over a photo (no audio): allowed.
+            ShortFormDetector.Node shotPhoto = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/media_container",
+                            "", "",
+                            node("", "android.widget.ImageView",
+                                    "")),
+                    node("", "LinearLayout", "",
+                            node("", "", "like"),
+                            node("", "", "share"),
+                            node("", "", "view profile"),
+                            node("", "", "repost"))));
+            eq("IG screenshot photo menu NOT flagged in watch",
+                    ShortFormDetector.scan(IG, shotPhoto, true), 0);
+            // Feed post with like/share + audio, no watch and
+            // no preview container: feed stays allowed.
+            ShortFormDetector.Node feedPost = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", "original audio"),
+                    node("", "", "like"),
+                    node("", "", "share")));
+            eq("IG feed post like/share+audio NOT flagged",
+                    ShortFormDetector.scan(IG, feedPost), 0);
         }
 
         // ---- v4.1 arbiter: fail toward gone
