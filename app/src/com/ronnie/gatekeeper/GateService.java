@@ -91,7 +91,6 @@ public class GateService extends AccessibilityService {
     private final BroadcastReceiver unlockReceiver =
             new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            KeepAliveService.startIfNeeded(context);
             handler.postDelayed(() -> recoverForeground(true), 700);
         }
     };
@@ -212,7 +211,6 @@ public class GateService extends AccessibilityService {
                 setServiceInfo(info);
             }
         } catch (Exception ignored) {}
-        KeepAliveService.start(this);
         if (!unlockReceiverRegistered) {
             try {
                 IntentFilter filter = new IntentFilter();
@@ -921,7 +919,6 @@ public class GateService extends AccessibilityService {
     }
 
     private void onEnterApp(int app) {
-        KeepAliveService.startIfNeeded(this);
         appForeground[app] = true;
         enteredAtMs[app] = System.currentTimeMillis();
         autoExitAttempts[app] = 0;
@@ -964,9 +961,6 @@ public class GateService extends AccessibilityService {
         lastTickElapsedMs = elapsed;
         // Guarded-app entry + PiP fallback, once a second.
         if (tickCount % 2 == 0) guardedForegroundFallback(now);
-        // Keep-alive retry: if the FGS was refused/killed, revive
-        // it (unlock/entry/app-open are the other retry points).
-        if (tickCount % 120 == 0) KeepAliveService.startIfNeeded(this);
 
         // Watchdog (every 500ms) + self-healing foreground flags: an
         // overlay must NEVER be visible while its app is not in

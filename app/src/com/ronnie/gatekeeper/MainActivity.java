@@ -72,7 +72,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
-        KeepAliveService.start(this);
         if (prefs.wizardDone()) showDashboard();
         else showWizard(0);
     }
@@ -80,7 +79,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        KeepAliveService.startIfNeeded(this);
         refresh();
         handler.removeCallbacks(refresher);
         handler.postDelayed(refresher, 1000);
@@ -224,14 +222,15 @@ public class MainActivity extends Activity {
             TextView info = bigButton("Open Gatekeeper app info");
             Ui.springy(info, v -> openAppInfoSettings());
             c.addView(info, topMargin(14));
-            TextView notif = bigButton("Allow notifications");
+            TextView notif = bigButton(
+                    "Allow notifications (optional)");
             Ui.springy(notif, v -> requestNotifications());
             c.addView(notif, topMargin(12));
             c.addView(bodyText(
-                    "Gatekeeper shows one quiet \u201crunning\u201d "
-                            + "notification. It keeps Android from "
-                            + "closing Gatekeeper when the screen "
-                            + "locks. No ads, no messages."));
+                    "Optional \u2014 skip it if you like; "
+                            + "Gatekeeper works either way and "
+                            + "never shows a permanent "
+                            + "notification."));
             TextView batt = bigButton("Allow unrestricted battery");
             Ui.springy(batt, v -> requestBatteryExemption());
             c.addView(batt, topMargin(12));
@@ -331,10 +330,11 @@ public class MainActivity extends Activity {
                         + "stored only on this phone. The weekly "
                         + "report card is made on the phone and "
                         + "shared only if you tap Share.\n\n"
-                        + "• Only keep-alive permissions: a quiet "
-                        + "running notification and unrestricted "
-                        + "battery, so the phone does not close "
-                        + "Gatekeeper when the screen locks. No "
+                        + "• Only two permissions: unrestricted "
+                        + "battery, so the phone is less likely "
+                        + "to close Gatekeeper when the screen "
+                        + "locks, and notifications, which are "
+                        + "optional and never permanent. No "
                         + "internet, no contacts, no location, no "
                         + "storage. To turn Gatekeeper "
                         + "off, switch it off in Settings → "
@@ -759,13 +759,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Optional only: skipping changes nothing, blocks nothing. */
     private void requestNotifications() {
-        KeepAliveService.start(this);
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 requestPermissions(new String[]{
                         "android.permission.POST_NOTIFICATIONS"}, 1001);
             } catch (Exception ignored) {}
+        } else {
+            Toast.makeText(this, "Notifications already allowed",
+                    Toast.LENGTH_SHORT).show();
         }
     }
 
