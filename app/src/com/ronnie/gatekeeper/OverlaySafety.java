@@ -3,7 +3,7 @@ package com.ronnie.gatekeeper;
 /**
  * Pure, Android-free safety logic for the gate/block overlay.
  *
- * Ronnie's hard requirement: NO trapped situation, ever — system
+ * Hard requirement: NO trapped situation, ever — system
  * navigation buttons must always work, and the overlay must never
  * sit on the home screen. Every decision here fails in the DISMISS
  * direction: when in doubt, the overlay goes away. The block/session
@@ -116,7 +116,7 @@ final class OverlaySafety {
      * getMaximumWindowMetrics() bounds can already exclude the
      * system bars on some OEM builds; subtracting the bar insets
      * from such bounds a second time leaves a sliver of the
-     * guarded app showing inside the allowed area (Ronnie's
+     * guarded app showing inside the allowed area (a past
      * screenshot). Cross-check against the real display size
      * and use the larger matching-orientation dimensions, so
      * insets are subtracted exactly once, from the real screen.

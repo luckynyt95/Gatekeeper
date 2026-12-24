@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * Pure logic for the getWindows() foreground fallback (v4.0).
  *
- * Why this exists: on Ronnie's phone the YouTube gate sometimes
+ * Why this exists: on some phones the YouTube gate sometimes
  * never appeared on opening, while Instagram was smooth. The
  * event-driven path can miss YouTube entry when ColorOS drops or
  * coalesces the window-state event (splash -> main transitions,
@@ -16,7 +16,7 @@ import java.util.List;
  * from that snapshot. It is only ever used to detect YouTube
  * entry; Instagram's working event path is untouched.
  *
- * v4.1: the arbiter must also fail toward GONE. Ronnie saw the
+ * v4.1: the arbiter must also fail toward GONE. Device testing showed the
  * blocked gate linger after closing YouTube: a stale/inactive
  * YouTube window (or its PiP window) could keep "proving"
  * YouTube foreground forever, refreshing the watchdog's
@@ -122,7 +122,7 @@ final class ForegroundPicker {
      * that app is the foreground application. YouTube fires
      * secondary window events (player/PiP/system sub-windows)
      * ~1s after entry that flip event-driven foreground state and
-     * dismissed the gate Ronnie had just seen; the snapshot is
+     * dismissed a gate that had just appeared; the snapshot is
      * the arbiter. A genuine leave picks the launcher/other app,
      * so dismissal still happens immediately then.
      */

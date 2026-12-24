@@ -41,7 +41,7 @@ import java.util.Locale;
 /**
  * The gatekeeper itself. Guards Instagram and YouTube independently.
  *
- * Rules (Ronnie's v3.8, deliberately simple):
+ * Rules (deliberately simple):
  *  - Every opening asks: message/create (YouTube: specific/learn)
  *    or "Just scrolling", and every choice picks a time.
  *    Reels/Shorts only when scrolling picked.
@@ -192,7 +192,7 @@ public class GateService extends AccessibilityService {
                         .FLAG_REQUEST_ACCESSIBILITY_BUTTON;
                 // FLAG_REPORT_VIEW_IDS is CRITICAL: without it
                 // viewIdResourceName is always null and Reels/Shorts
-                // detection is blind (the v3.4 bug Ronnie hit).
+                // detection is blind (a past detection bug).
                 info.flags |= AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
                         | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                         | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
@@ -404,7 +404,7 @@ public class GateService extends AccessibilityService {
             // churn as the gate appears). If getWindows() proves
             // the app is still in front, this is not leaving —
             // treating it as leaving dismissed the gate ~1s after
-            // it popped up (Ronnie's v3.9 YouTube bug).
+            // it popped up (a past YouTube bug).
             if (pipApp >= 0 && pkg.equals(foregroundPkg)
                     && pkg.equals(pickForegroundFromWindows())) {
                 lastConfirmAtMs = System.currentTimeMillis();
@@ -1143,7 +1143,7 @@ public class GateService extends AccessibilityService {
 
 
     /**
-     * YouTube gate fallback (v4.0). Ronnie's test: Instagram gate
+     * YouTube gate fallback (v4.0). Observed behaviour: Instagram gate
      * smooth, YouTube initial popup sometimes never comes. The
      * event path can miss YouTube entry when the window-state
      * event is dropped/coalesced (ColorOS, splash transitions,
@@ -1518,7 +1518,7 @@ public class GateService extends AccessibilityService {
      * allowed area EXACTLY — full width, status bar bottom
      * edge to nav bar top edge — with zero slivers of the
      * guarded app showing inside it. Three over-subtraction
-     * sources removed after Ronnie's screenshot:
+     * sources removed after device testing:
      *  - displayCutout is NOT in the inset union: a cutout
      *    inset taller than the status bar shrank the window
      *    below the bar edge, leaving a gap. The bars alone
