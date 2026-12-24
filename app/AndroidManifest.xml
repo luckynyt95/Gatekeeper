@@ -18,7 +18,7 @@
 
     <!-- Two permissions only: unrestricted battery (so phones are
          less likely to silently kill the accessibility service
-         on screen lock) and optional notifications (never forced
+         on screen lock) and notifications (never forced
          in setup, no permanent notification, no foreground
          service). Still NO INTERNET permission: fully offline.
          The accessibility overlay needs no SYSTEM_ALERT_WINDOW. -->

@@ -1,1 +1,1 @@
-Removed the permanent running notification and foreground service. Notifications are now optional in setup and never permanent; unrestricted battery, unlock recovery, and the per-brand keep-alive setup steps are retained. Still no internet permission.
+Removed the permanent running notification and foreground service. Notifications can be skipped in setup and are never permanent; unrestricted battery, unlock recovery, and the per-brand keep-alive setup steps are retained. Still no internet permission.

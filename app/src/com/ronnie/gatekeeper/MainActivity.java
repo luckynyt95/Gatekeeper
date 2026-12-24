@@ -223,14 +223,11 @@ public class MainActivity extends Activity {
             Ui.springy(info, v -> openAppInfoSettings());
             c.addView(info, topMargin(14));
             TextView notif = bigButton(
-                    "Allow notifications (optional)");
+                    "Allow notifications");
             Ui.springy(notif, v -> requestNotifications());
             c.addView(notif, topMargin(12));
             c.addView(bodyText(
-                    "Optional \u2014 skip it if you like; "
-                            + "Gatekeeper works either way and "
-                            + "never shows a permanent "
-                            + "notification."));
+                    "Skip if you like."));
             TextView batt = bigButton("Allow unrestricted battery");
             Ui.springy(batt, v -> requestBatteryExemption());
             c.addView(batt, topMargin(12));
@@ -334,7 +331,7 @@ public class MainActivity extends Activity {
                         + "battery, so the phone is less likely "
                         + "to close Gatekeeper when the screen "
                         + "locks, and notifications, which are "
-                        + "optional and never permanent. No "
+                        + "never permanent. No "
                         + "internet, no contacts, no location, no "
                         + "storage. To turn Gatekeeper "
                         + "off, switch it off in Settings → "
@@ -759,7 +756,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Optional only: skipping changes nothing, blocks nothing. */
+    /** Skipping changes nothing, blocks nothing. */
     private void requestNotifications() {
         if (Build.VERSION.SDK_INT >= 33) {
             try {

@@ -59,7 +59,7 @@ open either app, one question: **"What are you here for?"**
 
 ## Privacy
 
-Fully offline, **no internet permission**. Only two permissions: unrestricted battery so phones are less likely to silently kill the gate on screen lock, and optional notifications (never forced, no permanent notification).
+Fully offline, **no internet permission**. Only two permissions: unrestricted battery so phones are less likely to silently kill the gate on screen lock, and notifications (never forced, no permanent notification).
 Gatekeeper checks screen structure inside Instagram/YouTube only
 to spot Reels/Shorts; it never reads messages or content, stores
 nothing about them, and sends nothing anywhere.
