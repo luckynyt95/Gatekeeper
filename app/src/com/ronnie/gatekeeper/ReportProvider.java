@@ -12,7 +12,7 @@ import java.io.FileNotFoundException;
 /**
  * Serves exactly one file — the weekly report card PNG in the
  * app cache — so it can be shared through the Android share
- * sheet with zero permissions (no AndroidX FileProvider in this
+ * sheet without storage permissions (no AndroidX FileProvider in this
  * pure-Java build). Nothing else is readable through it.
  */
 public class ReportProvider extends ContentProvider {

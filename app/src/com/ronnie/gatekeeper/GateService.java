@@ -2,7 +2,10 @@ package com.ronnie.gatekeeper;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -57,7 +60,7 @@ import java.util.Locale;
  * content) to tell whether the Reels/Shorts viewer is open; see
  * ShortFormDetector. The snapshot is discarded immediately after
  * the check; nothing is stored or sent anywhere. Other apps'
- * screens are never inspected. Fully offline, zero permissions.
+ * screens are never inspected. Fully offline, no internet permission.
  */
 public class GateService extends AccessibilityService {
 
@@ -77,6 +80,18 @@ public class GateService extends AccessibilityService {
     private WindowManager wm;
     private Prefs prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
+
+    // Unlock recovery (v1.9): some phones freeze/kill this service
+    // on screen lock and never send a fresh app-open event after
+    // unlock. On screen-on / user-present, re-check the real
+    // foreground app for BOTH guarded apps and resume state.
+    private boolean unlockReceiverRegistered;
+    private final BroadcastReceiver unlockReceiver =
+            new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            handler.postDelayed(() -> recoverForeground(true), 700);
+        }
+    };
 
     private String foregroundPkg;
     private long lastForegroundAtMs;
@@ -189,8 +204,54 @@ public class GateService extends AccessibilityService {
                 setServiceInfo(info);
             }
         } catch (Exception ignored) {}
+        KeepAliveService.start(this);
+        if (!unlockReceiverRegistered) {
+            try {
+                IntentFilter filter = new IntentFilter();
+                filter.addAction(Intent.ACTION_SCREEN_ON);
+                filter.addAction(Intent.ACTION_USER_PRESENT);
+                registerReceiver(unlockReceiver, filter);
+                unlockReceiverRegistered = true;
+            } catch (Exception ignored) {}
+        }
         handler.removeCallbacks(ticker);
         handler.postDelayed(ticker, OverlaySafety.WATCHDOG_INTERVAL_MS);
+        // Service (re)connected while a guarded app may already be
+        // in front (e.g. revived after a kill): recover state
+        // instead of waiting for an event that may never come.
+        handler.postDelayed(() -> recoverForeground(true), 700);
+    }
+
+    /**
+     * Reconcile with the real foreground window after unlock or
+     * service reconnect. If Instagram/YouTube is in front, treat
+     * it as a fresh entry: ensureOverlay resumes the session
+     * timer, re-blocks Reels/Shorts for non-scrolling choices,
+     * or shows the gate/block the state requires.
+     */
+    private void recoverForeground(boolean clearSuppression) {
+        if (prefs == null) return;
+        String picked = pickForegroundFromWindows();
+        if (picked == null) return;
+        int app = Prefs.appForPackage(picked);
+        if (app >= 0) {
+            if (clearSuppression) overlaySuppressed = false;
+            if (overlaySuppressed) return;
+            int leaving = foregroundPkg == null ? -1
+                    : Prefs.appForPackage(foregroundPkg);
+            foregroundPkg = picked;
+            lastForegroundAtMs = System.currentTimeMillis();
+            lastConfirmAtMs = lastForegroundAtMs;
+            if (leaving >= 0 && leaving != app) onLeaveApp(leaving);
+            onEnterApp(app);
+        } else {
+            int leaving = foregroundPkg == null ? -1
+                    : Prefs.appForPackage(foregroundPkg);
+            if (leaving >= 0) {
+                onLeaveApp(leaving);
+                foregroundPkg = picked;
+            }
+        }
     }
 
     @Override public void onInterrupt() {}
@@ -237,6 +298,11 @@ public class GateService extends AccessibilityService {
     }
 
     private void shutdown() {
+        if (unlockReceiverRegistered) {
+            try { unregisterReceiver(unlockReceiver); }
+            catch (Exception ignored) {}
+            unlockReceiverRegistered = false;
+        }
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(scanRunnable);
         for (int app = 0; app < Prefs.APP_COUNT; app++) {

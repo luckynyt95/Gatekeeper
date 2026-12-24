@@ -1476,12 +1476,12 @@ public class TestMain {
             check("1.8 guidance generic real path",
                     Prefs.autostartGuidance("Google")
                             .contains("Unrestricted"));
-            check("1.8 guidance no optional extras",
+            check("1.9 guidance Xiaomi lock in Recents, no optional extras",
                     !Prefs.autostartGuidance("OPPO")
                             .contains("Sleep standby")
                             && !Prefs.autostartGuidance("OPPO")
                                     .contains("Recents")
-                            && !Prefs.autostartGuidance("Xiaomi")
+                            && Prefs.autostartGuidance("Xiaomi")
                                     .contains("Recents")
                             && !Prefs.autostartGuidance("vivo")
                                     .contains("Recents")

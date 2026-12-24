@@ -306,7 +306,10 @@ final class Prefs {
                     + "\u2192 Gatekeeper \u2192 ON.)\n"
                     + "2. Same Gatekeeper page \u2192 Battery "
                     + "(some versions: Power, or Battery saver) "
-                    + "\u2192 No restrictions.";
+                    + "\u2192 No restrictions.\n"
+                    + "3. Open Recents, long-press Gatekeeper, "
+                    + "and tap the lock (padlock) so it is not "
+                    + "cleared when the screen locks.";
         }
         if (m.contains("vivo") || m.contains("iqoo")) {
             String brand = m.contains("iqoo") ? "iQOO" : "Vivo";

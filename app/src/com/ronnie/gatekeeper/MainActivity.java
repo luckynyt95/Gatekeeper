@@ -32,7 +32,7 @@ import java.io.FileOutputStream;
  * streak + weekly scrolling totals, shareable
  * weekly report card, service status with a loud OFF warning,
  * block status and setup. No in-app disable/pause switch — by
- * design. Simple, one glance. Fully offline, zero permissions.
+ * design. Simple, one glance. Fully offline, no internet permission.
  */
 public class MainActivity extends Activity {
 
@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        KeepAliveService.start(this);
         if (prefs.wizardDone()) showDashboard();
         else showWizard(0);
     }
@@ -222,6 +223,17 @@ public class MainActivity extends Activity {
             TextView info = bigButton("Open Gatekeeper app info");
             Ui.springy(info, v -> openAppInfoSettings());
             c.addView(info, topMargin(14));
+            TextView notif = bigButton("Allow notifications");
+            Ui.springy(notif, v -> requestNotifications());
+            c.addView(notif, topMargin(12));
+            c.addView(bodyText(
+                    "Gatekeeper shows one quiet \u201crunning\u201d "
+                            + "notification. It keeps Android from "
+                            + "closing Gatekeeper when the screen "
+                            + "locks. No ads, no messages."));
+            TextView batt = bigButton("Allow unrestricted battery");
+            Ui.springy(batt, v -> requestBatteryExemption());
+            c.addView(batt, topMargin(12));
             // Demo preview of the gate.
             LinearLayout demo = new LinearLayout(this);
             demo.setOrientation(LinearLayout.VERTICAL);
@@ -318,7 +330,12 @@ public class MainActivity extends Activity {
                         + "stored only on this phone. The weekly "
                         + "report card is made on the phone and "
                         + "shared only if you tap Share.\n\n"
-                        + "• Zero permissions. To turn Gatekeeper "
+                        + "• Only keep-alive permissions: a quiet "
+                        + "running notification and unrestricted "
+                        + "battery, so the phone does not close "
+                        + "Gatekeeper when the screen locks. No "
+                        + "internet, no contacts, no location, no "
+                        + "storage. To turn Gatekeeper "
                         + "off, switch it off in Settings → "
                         + "Accessibility. To remove it, uninstall "
                         + "it like any app — its data goes with it."));
@@ -738,6 +755,36 @@ public class MainActivity extends Activity {
                 canvas.drawText(days[i], cx, h - Ui.dp(MainActivity.this, 3),
                         labelPaint);
             }
+        }
+    }
+
+    private void requestNotifications() {
+        KeepAliveService.start(this);
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                requestPermissions(new String[]{
+                        "android.permission.POST_NOTIFICATIONS"}, 1001);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void requestBatteryExemption() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    getSystemService(POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(
+                    getPackageName())) {
+                Toast.makeText(this,
+                        "Battery already unrestricted",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception e) {
+            openAppInfoSettings();
         }
     }
 

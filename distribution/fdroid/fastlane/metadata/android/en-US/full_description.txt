@@ -1,0 +1,13 @@
+Gatekeeper prevents doomscrolling before it starts. Every time Instagram or YouTube opens, it asks one question: "What are you here for?"
+
+• Message/Story or Post/create — Reels and Shorts are completely blocked.
+• Just scrolling — choose 5–20 minutes, capped at 20 minutes per day (or zero).
+• Session over — the app locks for 45 minutes. No snooze, no extensions.
+
+Track no-scrolling streaks and share a weekly report.
+
+Completely free, fully offline, no internet permission, keep-alive permissions only — no data ever leaves your phone. Open source (GPL-3.0), so anyone can verify that.
+
+Setup takes two minutes: enable Accessibility when prompted and complete the battery step for your phone brand in the in-app guide. Gatekeeper checks screen structure only inside Instagram and YouTube to spot the Reels/Shorts viewer; it never reads messages or content text.
+
+Requires Android 8.0 or above. Not affiliated with Instagram, Meta, YouTube, or Google.
