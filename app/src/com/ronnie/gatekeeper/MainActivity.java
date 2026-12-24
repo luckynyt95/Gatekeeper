@@ -49,6 +49,9 @@ public class MainActivity extends Activity {
     private TextView statusText;
     private TextView statusGuidance;
     private TextView wizardStatus;
+    private TextView wizardSettingsStatus;
+    private TextView wizardNotifButton;
+    private TextView wizardBatteryButton;
     private final TextView[] appStatus = new TextView[Prefs.APP_COUNT];
     private final TextView[] todayTime = new TextView[Prefs.APP_COUNT];
     private final TextView[] scrollWeekLine = new TextView[Prefs.APP_COUNT];
@@ -104,6 +107,9 @@ public class MainActivity extends Activity {
     private void showDashboard() {
         screen = SCREEN_DASH;
         wizardStatus = null;
+        wizardSettingsStatus = null;
+        wizardNotifButton = null;
+        wizardBatteryButton = null;
         setContentView(buildUi());
         refresh();
     }
@@ -118,6 +124,9 @@ public class MainActivity extends Activity {
     private void showPrivacy() {
         screen = SCREEN_PRIVACY;
         wizardStatus = null;
+        wizardSettingsStatus = null;
+        wizardNotifButton = null;
+        wizardBatteryButton = null;
         setContentView(privacyView());
     }
 
@@ -222,15 +231,21 @@ public class MainActivity extends Activity {
             TextView info = bigButton("Open Gatekeeper app info");
             Ui.springy(info, v -> openAppInfoSettings());
             c.addView(info, topMargin(14));
-            TextView notif = bigButton(
-                    "Allow notifications");
-            Ui.springy(notif, v -> requestNotifications());
-            c.addView(notif, topMargin(12));
+            wizardNotifButton = bigButton("Allow notifications");
+            Ui.springy(wizardNotifButton,
+                    v -> requestNotifications());
+            c.addView(wizardNotifButton, topMargin(12));
             c.addView(bodyText(
                     "Skip if you like."));
-            TextView batt = bigButton("Allow unrestricted battery");
-            Ui.springy(batt, v -> requestBatteryExemption());
-            c.addView(batt, topMargin(12));
+            wizardBatteryButton = bigButton(
+                    "Allow unrestricted battery");
+            Ui.springy(wizardBatteryButton,
+                    v -> requestBatteryExemption());
+            c.addView(wizardBatteryButton, topMargin(12));
+            wizardSettingsStatus = Ui.text(this, "", 15,
+                    Ui.MUTED, false);
+            wizardSettingsStatus.setLineSpacing(0, 1.35f);
+            c.addView(wizardSettingsStatus, topMargin(12));
             // Demo preview of the gate.
             LinearLayout demo = new LinearLayout(this);
             demo.setOrientation(LinearLayout.VERTICAL);
@@ -551,6 +566,7 @@ public class MainActivity extends Activity {
                         : "Gatekeeper is OFF — switch it on below");
                 wizardStatus.setTextColor(enabled ? Ui.GREEN : Ui.RED);
             }
+            refreshSettingsButtons();
             return;
         }
         if (screen != SCREEN_DASH || statusText == null) return;
@@ -756,34 +772,141 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Skipping changes nothing, blocks nothing. */
-    private void requestNotifications() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                requestPermissions(new String[]{
-                        "android.permission.POST_NOTIFICATIONS"}, 1001);
-            } catch (Exception ignored) {}
-        } else {
-            Toast.makeText(this, "Notifications already allowed",
-                    Toast.LENGTH_SHORT).show();
+    private boolean notificationsAllowed() {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        try {
+            return checkSelfPermission(
+                    "android.permission.POST_NOTIFICATIONS")
+                    == android.content.pm.PackageManager
+                            .PERMISSION_GRANTED;
+        } catch (Exception e) {
+            return false;
         }
     }
 
-    private void requestBatteryExemption() {
+    private boolean batteryUnrestricted() {
         try {
             android.os.PowerManager pm = (android.os.PowerManager)
                     getSystemService(POWER_SERVICE);
-            if (pm != null && pm.isIgnoringBatteryOptimizations(
-                    getPackageName())) {
-                Toast.makeText(this,
-                        "Battery already unrestricted",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
+            return pm != null && pm.isIgnoringBatteryOptimizations(
+                    getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Button labels and status always reflect the real system
+     * state, re-checked on resume and every second while the
+     * wizard is open — returning from Settings updates them.
+     */
+    private void refreshSettingsButtons() {
+        if (wizardNotifButton != null) {
+            wizardNotifButton.setText(notificationsAllowed()
+                    ? "Notifications allowed ✓"
+                    : prefs.notificationsAsked()
+                            ? "Open notification settings"
+                            : "Allow notifications");
+        }
+        if (wizardBatteryButton != null) {
+            wizardBatteryButton.setText(batteryUnrestricted()
+                    ? "Battery unrestricted ✓"
+                    : prefs.batteryExemptionAsked()
+                            ? "Open battery settings"
+                            : "Allow unrestricted battery");
+        }
+        if (wizardSettingsStatus != null) {
+            wizardSettingsStatus.setText(
+                    "Notifications: "
+                            + (notificationsAllowed()
+                                    ? "allowed" : "not allowed")
+                            + "\nBattery: "
+                            + (batteryUnrestricted()
+                                    ? "unrestricted"
+                                    : "restricted — complete the "
+                                            + "steps above"));
+        }
+    }
+
+    /** Skipping changes nothing, blocks nothing. */
+    private void requestNotifications() {
+        if (notificationsAllowed()) {
+            Toast.makeText(this, "Notifications already allowed",
+                    Toast.LENGTH_SHORT).show();
+            refreshSettingsButtons();
+            return;
+        }
+        // Once the system dialog has been shown and denied, it
+        // may never appear again; sending the user to the app's
+        // notification settings page is the only route that can
+        // actually change the setting.
+        if (prefs.notificationsAsked()
+                && !shouldShowRequestPermissionRationale(
+                        "android.permission.POST_NOTIFICATIONS")) {
+            openNotificationSettings();
+            return;
+        }
+        prefs.markNotificationsAsked();
+        try {
+            requestPermissions(new String[]{
+                    "android.permission.POST_NOTIFICATIONS"}, 1001);
+        } catch (Exception e) {
+            openNotificationSettings();
+        }
+    }
+
+    private void openNotificationSettings() {
+        try {
+            Intent intent = new Intent(
+                    Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(Settings.EXTRA_APP_PACKAGE,
+                    getPackageName());
+            startActivity(intent);
+        } catch (Exception e) {
+            openAppInfoSettings();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions,
+                grantResults);
+        refreshSettingsButtons();
+    }
+
+    private void requestBatteryExemption() {
+        if (batteryUnrestricted()) {
+            Toast.makeText(this,
+                    "Battery already unrestricted",
+                    Toast.LENGTH_SHORT).show();
+            refreshSettingsButtons();
+            return;
+        }
+        // First tap: the system exemption dialog. If the setting
+        // is still restricted after that (some phones dismiss the
+        // dialog without applying it), later taps open the
+        // battery-optimisation list where Gatekeeper can be set
+        // to unrestricted directly.
+        if (prefs.batteryExemptionAsked()) {
+            openBatterySettings();
+            return;
+        }
+        prefs.markBatteryExemptionAsked();
+        try {
             Intent intent = new Intent(
                     Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                     Uri.parse("package:" + getPackageName()));
             startActivity(intent);
+        } catch (Exception e) {
+            openBatterySettings();
+        }
+    }
+
+    private void openBatterySettings() {
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
         } catch (Exception e) {
             openAppInfoSettings();
         }

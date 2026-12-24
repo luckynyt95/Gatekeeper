@@ -9,7 +9,7 @@ import java.util.List;
  * never appeared on opening, while Instagram was smooth. The
  * event-driven path can miss YouTube entry when ColorOS drops or
  * coalesces the window-state event (splash -> main transitions,
- * opening from recents/notifications, returning from PiP), and
+ * opening from recents/notifications, returning from a mini-player), and
  * passive watching fires no click/scroll to recover with. The
  * ticker therefore also asks the system which application window
  * is actually active, and this class picks the foreground package
@@ -18,9 +18,9 @@ import java.util.List;
  *
  * v4.1: the arbiter must also fail toward GONE. Device testing showed the
  * blocked gate linger after closing YouTube: a stale/inactive
- * YouTube window (or its PiP window) could keep "proving"
+ * YouTube window (or its mini-player window) could keep "proving"
  * YouTube foreground forever, refreshing the watchdog's
- * confirmation every second. So PiP windows never count, an
+ * confirmation every second. So mini-player windows never count, an
  * inactive+unfocused window proves nothing, and a leaving event
  * is only treated as transient churn shortly after the overlay
  * appeared — a later leave is genuine and dismisses at once.
@@ -40,7 +40,7 @@ final class ForegroundPicker {
         final boolean active;
         final boolean focused;
         final int layer;
-        final boolean pip;
+        final boolean miniPlayer;
 
         Win(String pkg, int type, boolean active, boolean focused,
             int layer) {
@@ -48,13 +48,13 @@ final class ForegroundPicker {
         }
 
         Win(String pkg, int type, boolean active, boolean focused,
-            int layer, boolean pip) {
+            int layer, boolean miniPlayer) {
             this.pkg = pkg;
             this.type = type;
             this.active = active;
             this.focused = focused;
             this.layer = layer;
-            this.pip = pip;
+            this.miniPlayer = miniPlayer;
         }
     }
 
@@ -72,7 +72,7 @@ final class ForegroundPicker {
     /**
      * The foreground application package, or null if none can be
      * determined. Only application windows count: system bars,
-     * keyboards, our own accessibility overlay, and PiP/system
+     * keyboards, our own accessibility overlay, and mini-player/system
      * windows never prove an app is in front. Among application
      * windows the active one wins, then the focused one, then the
      * highest layer (topmost).
@@ -83,11 +83,11 @@ final class ForegroundPicker {
         for (Win w : windows) {
             if (w == null || w.pkg == null || w.pkg.isEmpty()) continue;
             if (w.type != TYPE_APPLICATION) continue;
-            // A picture-in-picture mini-player floats over other
-            // apps: it never proves its app is in front, and
-            // counting it kept the YouTube gate alive on the
-            // home screen after closing YouTube (v4.1).
-            if (w.pip) continue;
+            // A mini-player floats over other apps: it never
+            // proves its app is in front, and counting it kept
+            // the gate alive on the home screen after closing
+            // the app.
+            if (w.miniPlayer) continue;
             if (w.pkg.equals(ownPackage)) continue;
             if (w.pkg.equals("android")
                     || w.pkg.equals("com.android.systemui")) continue;
@@ -120,7 +120,7 @@ final class ForegroundPicker {
      * A leaving event is transient (ignore it) when an overlay is
      * up for the guarded app and the windows snapshot still proves
      * that app is the foreground application. YouTube fires
-     * secondary window events (player/PiP/system sub-windows)
+     * secondary window events (player/system sub-windows)
      * ~1s after entry that flip event-driven foreground state and
      * dismissed a gate that had just appeared; the snapshot is
      * the arbiter. A genuine leave picks the launcher/other app,
@@ -151,24 +151,4 @@ final class ForegroundPicker {
                 && !pickedPkg.equals(knownForegroundPkg);
     }
 
-    /** Package of a picture-in-picture window, or null. */
-    static String pipPackage(List<Win> windows) {
-        if (windows == null) return null;
-        for (Win w : windows) {
-            if (w != null && w.pip && w.pkg != null
-                    && Prefs.appForPackage(w.pkg) >= 0) {
-                return w.pkg;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * PiP is watching, so it is allowed only inside a live timed
-     * session (and then the timer keeps running). No session or
-     * whole-app block = PiP must be closed/covered, never a bypass.
-     */
-    static boolean pipWatchAllowed(int state) {
-        return state == Prefs.STATE_SESSION;
-    }
 }

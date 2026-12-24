@@ -74,7 +74,6 @@ public class GateService extends AccessibilityService {
     private static final int OVERLAY_CELEBRATE = 2;
     private static final int OVERLAY_REELS = 3;
     private static final int OVERLAY_APP_BLOCK = 4;
-    private static final int OVERLAY_PIP_BLOCK = 5;
 
     /** Flip to true for on-device diagnosis; never user-facing. */
     private static final boolean DEBUG_LOG = false;
@@ -103,8 +102,6 @@ public class GateService extends AccessibilityService {
     private final long[] lastForegroundTickMs = new long[Prefs.APP_COUNT];
     private long lastTickWallMs;
     private long lastTickElapsedMs;
-    private String lastPipPkg;
-    private long lastPipCloseAttemptMs;
 
     // Overlay state (at most one overlay, for the foreground app)
     private OverlayRoot overlayRoot;
@@ -144,10 +141,17 @@ public class GateService extends AccessibilityService {
             new long[Prefs.APP_COUNT];
     // Throttled structure scans (see scheduleShortFormScan).
     private int pendingScanApp = -1;
+    private long pendingScanAtMs = Long.MAX_VALUE;
     private final long[] lastScanAtMs = new long[Prefs.APP_COUNT];
+    // Long-press preview watch: after a long-press in Instagram
+    // the small preview window is expected for a few seconds, so
+    // scans use the preview-sensitive detector mode.
+    private final long[] previewWatchUntilMs =
+            new long[Prefs.APP_COUNT];
     private final Runnable scanRunnable = () -> {
         int app = pendingScanApp;
         pendingScanApp = -1;
+        pendingScanAtMs = Long.MAX_VALUE;
         if (app >= 0) scanShortForm(app);
     };
 
@@ -277,7 +281,7 @@ public class GateService extends AccessibilityService {
         if (overlayRoot != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 if (overlayKind == OVERLAY_REELS) goBackFromReels();
-                else goHome(); // PiP block: goHome closes PiP first
+                else goHome();
             }
             return true;
         }
@@ -370,55 +374,50 @@ public class GateService extends AccessibilityService {
             // navigation signal: foreground proof + urgent scan.
             onInteractionEvent(pkg, cls);
             if (type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
-                // Long-press opens the small preview/peek window
-                // (v1.10): it animates in after the event, so
-                // re-scan once it has settled. The detector only
-                // flags Reel/video previews — photo/post previews
+                // Long-press opens the small preview window: it
+                // animates in after the event, so watch for it
+                // and re-scan as it settles. The detector flags
+                // a playing Reel preview; photo/post previews
                 // stay allowed.
                 final int app = Prefs.appForPackage(pkg);
-                if (app >= 0) {
-                    handler.postDelayed(() -> {
-                        lastScanAtMs[app] = 0;
-                        scheduleShortFormScanUrgent(app);
-                    }, 450);
-                    handler.postDelayed(() -> {
-                        lastScanAtMs[app] = 0;
-                        scheduleShortFormScanUrgent(app);
-                    }, 1_000);
+                if (app == Prefs.APP_INSTAGRAM
+                        && !shortFormAllowed(app,
+                                System.currentTimeMillis())) {
+                    previewWatchUntilMs[app] =
+                            System.currentTimeMillis() + 15_000;
+                    for (long delay : new long[]{250, 600, 1_200,
+                            2_500}) {
+                        handler.postDelayed(() -> {
+                            lastScanAtMs[app] = 0;
+                            scheduleShortFormScanUrgent(app);
+                        }, delay);
+                    }
                 }
             }
             return;
         }
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
 
-        // Picture-in-picture (YouTube mini-player over the home
-        // screen): never "app in front", and it means he LEFT the
-        // app. Record a sentinel foreground so re-opening YouTube
-        // is a genuine transition (gate shows) instead of a
-        // "duplicate" event swallowed by stale state — a cause of
-        // the inconsistent YouTube gate.
+        // Mini-player window over the home screen: never "app in
+        // front", and it means the app was left. Record a sentinel
+        // foreground so re-opening the app is a genuine transition
+        // (gate shows) instead of a "duplicate" event swallowed by
+        // stale state.
         if (cls.contains("PictureInPicture")) {
-            int pipApp = Prefs.appForPackage(pkg);
-            // YouTube can fire PiP-class window events while its
-            // main window is still the foreground app (mini-player
-            // churn as the gate appears). If getWindows() proves
-            // the app is still in front, this is not leaving —
-            // treating it as leaving dismissed the gate ~1s after
-            // it popped up (a past YouTube bug).
-            if (pipApp >= 0 && pkg.equals(foregroundPkg)
+            int miniApp = Prefs.appForPackage(pkg);
+            // The mini-player class can also fire while the main
+            // window is still foreground (window churn as the gate
+            // appears). If getWindows() proves the app is still in
+            // front, this is not leaving.
+            if (miniApp >= 0 && pkg.equals(foregroundPkg)
                     && pkg.equals(pickForegroundFromWindows())) {
                 lastConfirmAtMs = System.currentTimeMillis();
                 return;
             }
-            if (pipApp >= 0 && pkg.equals(foregroundPkg)) {
-                onLeaveApp(pipApp);
-                foregroundPkg = "pip:" + pkg;
+            if (miniApp >= 0 && pkg.equals(foregroundPkg)) {
+                onLeaveApp(miniApp);
+                foregroundPkg = "mini:" + pkg;
                 lastForegroundAtMs = System.currentTimeMillis();
-                // PiP is still watching: enforce within ~300ms —
-                // resume the timer inside a session, close/cover
-                // it after session end / during the block.
-                handler.postDelayed(() -> guardedForegroundFallback(
-                        System.currentTimeMillis()), 300);
             }
             return;
         }
@@ -624,8 +623,10 @@ public class GateService extends AccessibilityService {
 
     /**
      * Debounced structure scan: content-change events can fire in
-     * bursts (video playing), so coalesce to one scan ~350ms after
-     * the last trigger, and never scan more than ~3x/second.
+     * bursts (video playing), so coalesce triggers — but never
+     * postpone a pending scan. Rescheduling on every event let a
+     * continuous burst starve detection indefinitely; the first
+     * deadline always stands.
      */
     private void scheduleShortFormScan(int app) {
         scheduleShortFormScan(app, 150, 250);
@@ -643,11 +644,17 @@ public class GateService extends AccessibilityService {
                 || overlayKind == OVERLAY_APP_BLOCK) {
             return; // he can't navigate under these; nothing to check
         }
+        long now = System.currentTimeMillis();
+        long sinceLast = now - lastScanAtMs[app];
+        long delay = Math.max(debounceMs, minIntervalMs - sinceLast);
+        long at = now + delay;
+        if (pendingScanApp == app && pendingScanAtMs <= at) {
+            return; // earlier scan already queued; do not starve it
+        }
         pendingScanApp = app;
+        pendingScanAtMs = at;
         handler.removeCallbacks(scanRunnable);
-        long sinceLast = System.currentTimeMillis() - lastScanAtMs[app];
-        handler.postDelayed(scanRunnable,
-                Math.max(debounceMs, minIntervalMs - sinceLast));
+        handler.postDelayed(scanRunnable, delay);
     }
 
     /**
@@ -662,13 +669,13 @@ public class GateService extends AccessibilityService {
         if (overlayKind == OVERLAY_GATE
                 || overlayKind == OVERLAY_CELEBRATE
                 || overlayKind == OVERLAY_APP_BLOCK) return;
-        // Scan EVERY active/focused window of the guarded app,
-        // not just the main one (v1.10): the long-press preview
-        // is a separate small window over Search/Explore, and
-        // getRootInActiveWindow() can keep returning the grid
+        // Scan EVERY application window of the guarded app, not
+        // just the active/focused one: the long-press preview is
+        // a separate small window over Search/Explore and may be
+        // neither active nor focused while its action menu is up,
+        // and getRootInActiveWindow() can keep returning the grid
         // behind it — which is how Reel previews slipped past.
-        // Other apps' windows (keyboard, our overlay, PiP) are
-        // never inspected.
+        // Other apps' windows are never inspected.
         List<AccessibilityNodeInfo> roots = new ArrayList<>();
         try {
             List<AccessibilityWindowInfo> windows = getWindows();
@@ -685,7 +692,9 @@ public class GateService extends AccessibilityService {
                             keep = rp != null
                                     && Prefs.APP_PACKAGES[app]
                                             .equals(rp.toString())
-                                    && (w.isActive() || w.isFocused())
+                                    && w.getType()
+                                            == AccessibilityWindowInfo
+                                                    .TYPE_APPLICATION
                                     && !w.isInPictureInPictureMode();
                         } catch (Exception ignored) {}
                     }
@@ -718,12 +727,24 @@ public class GateService extends AccessibilityService {
         if (roots.isEmpty()) return;
         try {
             lastScanAtMs[app] = System.currentTimeMillis();
+            boolean previewWatch = app == Prefs.APP_INSTAGRAM
+                    && lastScanAtMs[app] < previewWatchUntilMs[app]
+                    && !shortFormAllowed(app, lastScanAtMs[app]);
             int verdict = -1;
+            boolean inconclusive = false;
             for (AccessibilityNodeInfo root : roots) {
                 int v = ShortFormDetector.scan(app,
-                        snapshotTree(root));
+                        snapshotTree(root), previewWatch);
                 if (v == 1) { verdict = 1; break; }
                 if (v == 0) verdict = 0;
+                else inconclusive = true;
+            }
+            // A small preview window can be inconclusive on its
+            // own while the grid behind it reads conclusively
+            // clean. During a preview watch that must not clear
+            // detection — keep scanning until the watch ends.
+            if (verdict == 0 && inconclusive && previewWatch) {
+                verdict = -1;
             }
             if (verdict < 0) return; // inconclusive: keep prior belief
             boolean was = shortForm[app];
@@ -764,14 +785,20 @@ public class GateService extends AccessibilityService {
         }
     }
 
-    /** Iterative snapshot with caps; recycles every child node. */
+    /**
+     * Breadth-first snapshot with caps; recycles every child node.
+     * Breadth-first matters: viewer/preview containers sit near
+     * the top of the tree, while a depth-first walk can spend the
+     * whole node budget inside one feed branch and never reach
+     * them.
+     */
     private ShortFormDetector.Node snapshotTree(AccessibilityNodeInfo root) {
         ShortFormDetector.Node rootNode = snapshotNode(root);
         ArrayDeque<Object[]> stack = new ArrayDeque<>();
-        stack.push(new Object[]{root, rootNode, 0});
+        stack.add(new Object[]{root, rootNode, 0});
         int visited = 0;
         while (!stack.isEmpty() && visited < ShortFormDetector.MAX_NODES) {
-            Object[] frame = stack.pop();
+            Object[] frame = stack.poll();
             AccessibilityNodeInfo info = (AccessibilityNodeInfo) frame[0];
             ShortFormDetector.Node node = (ShortFormDetector.Node) frame[1];
             int depth = (Integer) frame[2];
@@ -792,7 +819,7 @@ public class GateService extends AccessibilityService {
                 if (child == null) continue;
                 ShortFormDetector.Node childNode = snapshotNode(child);
                 node.add(childNode);
-                stack.push(new Object[]{child, childNode, depth + 1});
+                stack.add(new Object[]{child, childNode, depth + 1});
             }
             // Children infos are recycled when popped... except the
             // root, recycled by the caller. Recycle non-root here
@@ -805,7 +832,7 @@ public class GateService extends AccessibilityService {
         // Recycle anything left unvisited due to caps.
         while (!stack.isEmpty()) {
             AccessibilityNodeInfo info =
-                    (AccessibilityNodeInfo) stack.pop()[0];
+                    (AccessibilityNodeInfo) stack.poll()[0];
             if (info != root) {
                 try { info.recycle(); } catch (Exception ignored) {}
             }
@@ -827,10 +854,18 @@ public class GateService extends AccessibilityService {
             CharSequence d = info.getContentDescription();
             if (d != null) {
                 String dl = d.toString().toLowerCase(Locale.US);
-                // Keep ONLY short-form mentions; every other
-                // description is dropped on the spot.
+                // Keep ONLY structural control mentions
+                // (short-form, audio/mute, preview-menu and story
+                // controls); every other description — names,
+                // captions, content — is dropped on the spot.
                 if (dl.contains("reel") || dl.contains("shorts")
-                        || dl.contains("clips")) {
+                        || dl.contains("clips")
+                        || dl.contains("mute")
+                        || dl.contains("original audio")
+                        || dl.equals("view profile")
+                        || dl.equals("repost")
+                        || dl.startsWith("story")
+                        || dl.contains("view story")) {
                     desc = dl;
                 }
             }
@@ -888,7 +923,7 @@ public class GateService extends AccessibilityService {
             // Whole-app block: popup directly, no gate, no entry.
             if (!(overlayRoot != null && overlayApp == app
                     && overlayKind == OVERLAY_APP_BLOCK)) {
-                showAppBlock(app, false);
+                showAppBlock(app);
             } else {
                 updateAppBlockText(app, now);
             }
@@ -959,7 +994,7 @@ public class GateService extends AccessibilityService {
         }
         lastTickWallMs = now;
         lastTickElapsedMs = elapsed;
-        // Guarded-app entry + PiP fallback, once a second.
+        // Guarded-app entry fallback, once a second.
         if (tickCount % 2 == 0) guardedForegroundFallback(now);
 
         // Watchdog (every 500ms) + self-healing foreground flags: an
@@ -973,9 +1008,7 @@ public class GateService extends AccessibilityService {
         for (int app = 0; app < Prefs.APP_COUNT; app++) {
             appForeground[app] = Prefs.APP_PACKAGES[app].equals(foregroundPkg);
         }
-        if (overlayRoot != null && overlayKind == OVERLAY_PIP_BLOCK) {
-            refreshOverlayParamsIfChanged(); // fallback owns its life
-        } else if (overlayRoot != null) {
+        if (overlayRoot != null) {
             int decision = OverlaySafety.watchdogDecision(
                     true, isForeground(overlayApp), now,
                     overlayShownAtMs, lastConfirmAtMs, lastInteractionAtMs);
@@ -1012,8 +1045,6 @@ public class GateService extends AccessibilityService {
         for (int app = 0; app < Prefs.APP_COUNT; app++) {
             if (appForeground[app]) {
                 lastForegroundTickMs[app] = now;
-            } else if (Prefs.APP_PACKAGES[app].equals(lastPipPkg)) {
-                lastForegroundTickMs[app] = now; // PiP watching counts
             } else if (prefs.sessionRunning(app)) {
                 // Missed leaving event: pause at the last moment we
                 // actually saw the app in front, never later — time
@@ -1058,12 +1089,10 @@ public class GateService extends AccessibilityService {
         }
         for (int app = 0; app < Prefs.APP_COUNT; app++) {
             int state = reconcile(app);
-            boolean present = appForeground[app]
-                    || Prefs.APP_PACKAGES[app].equals(lastPipPkg);
-            if (!present) continue;
+            if (!appForeground[app]) continue;
 
             if (state == STATE_SESSION) {
-                // In the app (or PiP) the clock runs — even under
+                // In the app the clock runs — even under
                 // the Reels/Shorts popup. resumeSession is a no-op
                 // when already running, so no double-count.
                 prefs.resumeSession(app, now);
@@ -1078,8 +1107,8 @@ public class GateService extends AccessibilityService {
                 if (overlayKind == OVERLAY_APP_BLOCK
                         && overlayApp == app) {
                     updateAppBlockText(app, now);
-                } else if (overlayKind != OVERLAY_PIP_BLOCK) {
-                    showAppBlock(app, false);
+                } else {
+                    showAppBlock(app);
                 }
             } else if (state == STATE_FREE && isForeground(app)
                     && !overlaySuppressed
@@ -1143,25 +1172,10 @@ public class GateService extends AccessibilityService {
 
 
     /**
-     * YouTube gate fallback (v4.0). Observed behaviour: Instagram gate
-     * smooth, YouTube initial popup sometimes never comes. The
-     * event path can miss YouTube entry when the window-state
-     * event is dropped/coalesced (ColorOS, splash transitions,
-     * recents/notification opens, PiP return), and passive
-     * watching fires no click/scroll to recover with — content
-     * events are ignored when foreground state is stale, so the
-     * gate never appears. Once a second, ask the system which
-     * application window is actually active (getWindows); if it
-     * proves YouTube is in front and our state does not know,
-     * treat it as a genuine entry. Instagram is deliberately
-     * untouched: this only ever acts on YouTube proof, and is a
-     * no-op when state is already correct.
-     */
-
-    /**
      * Foreground application package per getWindows(), or null.
      * Arbiter when event-driven foreground state disagrees with
-     * reality (YouTube secondary/PiP/system window events).
+     * reality (secondary/system window events, dropped entry or
+     * leaving events).
      */
     private String pickForegroundFromWindows() {
         try {
@@ -1182,14 +1196,13 @@ public class GateService extends AccessibilityService {
                 if (root != null) {
                     try { root.recycle(); } catch (Exception ignored) {}
                 }
-                boolean pip = false;
-                try { pip = w.isInPictureInPictureMode(); }
+                boolean mini = false;
+                try { mini = w.isInPictureInPictureMode(); }
                 catch (Exception ignored) {}
                 snapshot.add(new ForegroundPicker.Win(pkg, w.getType(),
-                        w.isActive(), w.isFocused(), w.getLayer(), pip));
+                        w.isActive(), w.isFocused(), w.getLayer(), mini));
                 try { w.recycle(); } catch (Exception ignored) {}
             }
-            lastPipPkg = ForegroundPicker.pipPackage(snapshot);
             return ForegroundPicker.pick(snapshot, getPackageName());
         } catch (Exception ignored) {
             return null; // must never crash the gate
@@ -1198,44 +1211,15 @@ public class GateService extends AccessibilityService {
 
     private void guardedForegroundFallback(long now) {
         String picked = pickForegroundFromWindows();
-        // ---- PiP enforcement (either guarded app) ----
-        int pipApp = Prefs.appForPackage(lastPipPkg);
-        if (pipApp >= 0) {
-            int state = reconcile(pipApp);
-            if (ForegroundPicker.pipWatchAllowed(state)) {
-                // Watching inside a session: clock keeps running.
-                prefs.resumeSession(pipApp, now);
-                if (overlayKind == OVERLAY_PIP_BLOCK) dismissOverlay();
-            } else {
-                // After session end / during block / no session:
-                // PiP must not be a bypass. Try to close it via
-                // its own close control; cover it until it is gone.
-                if (now - lastPipCloseAttemptMs > 3_000) {
-                    lastPipCloseAttemptMs = now;
-                    closePipWindow(pipApp);
-                }
-                if (!(overlayKind == OVERLAY_PIP_BLOCK
-                        && overlayApp == pipApp)) {
-                    showAppBlock(pipApp, true);
-                } else {
-                    updateAppBlockText(pipApp, now);
-                }
-            }
-        } else if (overlayKind == OVERLAY_PIP_BLOCK) {
-            dismissOverlay(); // PiP gone: cover comes down
-        }
         if (picked == null) return;
         if (DEBUG_LOG) {
             Log.d("Gatekeeper", "windows pick=" + picked
                     + " known=" + foregroundPkg
-                    + " pip=" + lastPipPkg
                     + " suppressed=" + overlaySuppressed);
         }
         // Genuine-leave proof: overlay up but windows prove a
         // DIFFERENT app is foreground. Dismiss — never linger.
-        // (PiP block overlay is exempt: it lives over home.)
         if (overlayRoot != null && overlayApp >= 0
-                && overlayKind != OVERLAY_PIP_BLOCK
                 && !Prefs.APP_PACKAGES[overlayApp].equals(picked)) {
             int wasApp = overlayApp;
             foregroundPkg = picked;
@@ -1259,8 +1243,7 @@ public class GateService extends AccessibilityService {
             overlaySuppressed = false;
             if (leaving >= 0 && leaving != app) {
                 onLeaveApp(leaving);
-            } else if (overlayRoot != null && overlayApp != app
-                    && overlayKind != OVERLAY_PIP_BLOCK) {
+            } else if (overlayRoot != null && overlayApp != app) {
                 dismissOverlay();
             }
             onEnterApp(app);
@@ -1282,70 +1265,7 @@ public class GateService extends AccessibilityService {
         }
     }
 
-    /**
-     * Best-effort close of a guarded app's PiP window via its own
-     * close/dismiss control (content description only, never
-     * text). Returns true if a click was performed. If the system
-     * exposes no such control, the PiP block overlay covers the
-     * window until the user dismisses it — no trap either way.
-     */
-    private boolean closePipWindow(int app) {
-        try {
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows == null) return false;
-            for (AccessibilityWindowInfo w : windows) {
-                if (w == null) continue;
-                AccessibilityNodeInfo root = null;
-                try {
-                    if (!w.isInPictureInPictureMode()) continue;
-                    root = w.getRoot();
-                    if (root == null || root.getPackageName() == null
-                            || !Prefs.APP_PACKAGES[app].equals(
-                                    root.getPackageName().toString())) {
-                        continue;
-                    }
-                    if (clickCloseNode(root, 0, new int[]{0})) {
-                        return true;
-                    }
-                } catch (Exception ignored) {
-                } finally {
-                    if (root != null) {
-                        try { root.recycle(); } catch (Exception ignored) {}
-                    }
-                    try { w.recycle(); } catch (Exception ignored) {}
-                }
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
-    private boolean clickCloseNode(AccessibilityNodeInfo node,
-                                   int depth, int[] budget) {
-        if (node == null || depth > 8 || budget[0]++ > 200) return false;
-        try {
-            CharSequence desc = node.getContentDescription();
-            String d = desc == null ? ""
-                    : desc.toString().toLowerCase(java.util.Locale.US);
-            if ((d.contains("close") || d.contains("dismiss"))
-                    && node.isClickable()) {
-                return node.performAction(
-                        AccessibilityNodeInfo.ACTION_CLICK);
-            }
-            for (int i = 0; i < node.getChildCount(); i++) {
-                AccessibilityNodeInfo child = node.getChild(i);
-                if (child == null) continue;
-                boolean done = clickCloseNode(child, depth + 1, budget);
-                try { child.recycle(); } catch (Exception ignored) {}
-                if (done) return true;
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
-
     private void goHome() {
-        if (overlayKind == OVERLAY_PIP_BLOCK && overlayApp >= 0) {
-            closePipWindow(overlayApp);
-        }
         leaveViaGlobal(GLOBAL_ACTION_HOME);
     }
 
@@ -1646,17 +1566,11 @@ public class GateService extends AccessibilityService {
     }
 
     private void showOverlay(OverlayRoot root, int app, int kind) {
-        showOverlay(root, app, kind, false);
-    }
-
-    private void showOverlay(OverlayRoot root, int app, int kind,
-                             boolean overPip) {
         // Last-moment re-confirmation: never show over another app,
         // the launcher, recents, or the home screen. If the app is
         // not provably in front, any existing overlay comes down too
-        // — fail-safe is always no overlay. Sole exception: the PiP
-        // block, which must cover a PiP window floating over home.
-        if (!overPip && (overlaySuppressed || !isForeground(app))) {
+        // — fail-safe is always no overlay.
+        if (overlaySuppressed || !isForeground(app)) {
             dismissOverlay();
             return;
         }
@@ -2064,7 +1978,7 @@ public class GateService extends AccessibilityService {
     // a real-reason session (or at the daily scrolling cap), Go
     // back / Go home. Same nav-safe plumbing, same escape hatch.
     // ------------------------------------------------------------------
-    private void showAppBlock(final int app, final boolean pip) {
+    private void showAppBlock(final int app) {
         final Ui.Theme theme = Ui.themeFor(app);
         OverlayRoot root = newOverlayRoot(app);
         LinearLayout col = overlayContent(root);
@@ -2090,17 +2004,15 @@ public class GateService extends AccessibilityService {
                 0, Ui.dp(this, 16), 0, 0));
 
         TextView homeBtn = bigButton(
-                pip ? "Close video" : "Go home", theme);
+                "Go home", theme);
         Ui.springy(homeBtn, v -> goHome());
         col.addView(homeBtn, Ui.margins(Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT),
                 0, Ui.dp(this, 28), 0, 0));
 
-        showOverlay(root, app,
-                pip ? OVERLAY_PIP_BLOCK : OVERLAY_APP_BLOCK, pip);
-        if ((overlayKind == OVERLAY_APP_BLOCK
-                || overlayKind == OVERLAY_PIP_BLOCK)
+        showOverlay(root, app, OVERLAY_APP_BLOCK);
+        if (overlayKind == OVERLAY_APP_BLOCK
                 && overlayApp == app) {
             blockBody = body;
         }

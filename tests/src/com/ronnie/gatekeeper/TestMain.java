@@ -1180,25 +1180,25 @@ public class TestMain {
             check("YT fallback: entry when known fg is launcher",
                     ForegroundPicker.isYouTubeEntry(yt,
                             "com.oppo.launcher"));
-            check("YT fallback: entry when known fg is PiP sentinel",
-                    ForegroundPicker.isYouTubeEntry(yt, "pip:" + yt));
+            check("YT fallback: entry when known fg is mini sentinel",
+                    ForegroundPicker.isYouTubeEntry(yt, "mini:" + yt));
             check("YT fallback: entry when known fg is Instagram",
                     ForegroundPicker.isYouTubeEntry(yt, ig));
             check("YT fallback: no-op when YT already known",
                     !ForegroundPicker.isYouTubeEntry(yt, yt));
             check("YT fallback: Instagram pick never triggers",
                     !ForegroundPicker.isYouTubeEntry(ig, yt));
-            // Inactive YT (PiP/background) under active launcher:
+            // Inactive YT (mini-player/background) under active launcher:
             // launcher wins, no false entry.
-            java.util.List<ForegroundPicker.Win> pip =
+            java.util.List<ForegroundPicker.Win> mini =
                     new java.util.ArrayList<>();
-            pip.add(new ForegroundPicker.Win(yt,
+            mini.add(new ForegroundPicker.Win(yt,
                     ForegroundPicker.TYPE_APPLICATION, false, false, 5));
-            pip.add(new ForegroundPicker.Win("com.oppo.launcher",
+            mini.add(new ForegroundPicker.Win("com.oppo.launcher",
                     ForegroundPicker.TYPE_APPLICATION, true, true, 1));
-            check("YT fallback: PiP under launcher not entry",
+            check("YT fallback: mini-player under launcher not entry",
                     !ForegroundPicker.isYouTubeEntry(
-                            ForegroundPicker.pick(pip,
+                            ForegroundPicker.pick(mini,
                                     "com.ronnie.gatekeeper"), null));
             // Focused beats layer; active beats focused.
             java.util.List<ForegroundPicker.Win> focus =
@@ -1380,29 +1380,109 @@ public class TestMain {
                             node("com.instagram.android:id/clips_preview_thumbnail", "", ""))));
             eq("v1.10 IG DM list thumbnails NOT flagged",
                     ShortFormDetector.scan(IG, dmList), 0);
+
+            // Long-press preview as it actually appears: small
+            // playing window (audio attribution + mute control +
+            // video surface) with the Like / Share / View
+            // profile / Repost action menu. No clips_* IDs at
+            // all — structure alone must flag it.
+            ShortFormDetector.Node previewState = node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/media_container",
+                            "", "",
+                            node("com.instagram.android:id/audio_attribution",
+                                    "", "original audio"),
+                            node("com.instagram.android:id/video_surface",
+                                    "android.view.SurfaceView", ""),
+                            node("com.instagram.android:id/mute_button",
+                                    "", "mute")),
+                    node("com.instagram.android:id/context_menu",
+                            "", "",
+                            node("", "", "view profile"),
+                            node("", "", "repost")));
+            eq("IG long-press preview playing state flagged",
+                    ShortFormDetector.scan(IG, previewState), 1);
+            eq("IG long-press preview flagged during watch",
+                    ShortFormDetector.scan(IG, previewState, true), 1);
+            // Same menu over a PHOTO preview: no playing media,
+            // stays allowed even during the watch.
+            ShortFormDetector.Node photoMenu = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/media_container",
+                            "", "",
+                            node("com.instagram.android:id/media_image",
+                                    "android.widget.ImageView", "")),
+                    node("com.instagram.android:id/context_menu",
+                            "", "",
+                            node("", "", "view profile"),
+                            node("", "", "repost"))));
+            eq("IG long-press photo preview with menu NOT flagged",
+                    ShortFormDetector.scan(IG, photoMenu, true), 0);
+            // Feed playback: video surface + audio, but no
+            // preview/menu structure and no long-press watch.
+            // Feed stays allowed.
+            ShortFormDetector.Node feedVideo = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", "",
+                            node("com.instagram.android:id/video_surface",
+                                    "android.view.SurfaceView", ""),
+                            node("com.instagram.android:id/mute_button",
+                                    "", "mute"),
+                            node("com.instagram.android:id/audio_attribution",
+                                    "", "original audio"))));
+            eq("IG feed video playback NOT flagged",
+                    ShortFormDetector.scan(IG, feedVideo), 0);
+            // Story preview with playing media + menu: stories
+            // stay allowed.
+            ShortFormDetector.Node storyPlaying = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/story_viewer",
+                            "", "",
+                            node("com.instagram.android:id/video_surface",
+                                    "android.view.SurfaceView", ""),
+                            node("com.instagram.android:id/mute_button",
+                                    "", "mute")),
+                    node("com.instagram.android:id/context_menu",
+                            "", "",
+                            node("", "", "view profile"))));
+            eq("IG story preview playing NOT flagged",
+                    ShortFormDetector.scan(IG, storyPlaying, true), 0);
+            // Preview card alone during the watch (menu in a
+            // separate window): audio + video surface flags.
+            ShortFormDetector.Node previewCard = node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/audio_attribution",
+                            "", "original audio"),
+                    node("com.instagram.android:id/video_surface",
+                            "android.view.SurfaceView", ""));
+            eq("IG preview card flagged during watch",
+                    ShortFormDetector.scan(IG, previewCard, true), 1);
+            eq("IG preview card alone without watch not flagged",
+                    ShortFormDetector.scan(IG, previewCard), -1);
         }
 
         // ---- v4.1 arbiter: fail toward gone
         {
             String yt = Prefs.APP_PACKAGES[YT];
-            // PiP window never proves foreground.
-            java.util.List<ForegroundPicker.Win> pipOnly =
+            // Mini-player window never proves foreground.
+            java.util.List<ForegroundPicker.Win> miniOnly =
                     new java.util.ArrayList<>();
-            pipOnly.add(new ForegroundPicker.Win(yt,
+            miniOnly.add(new ForegroundPicker.Win(yt,
                     ForegroundPicker.TYPE_APPLICATION, true, true, 9, true));
-            check("v4.1 PiP window proves nothing",
-                    ForegroundPicker.pick(pipOnly,
+            check("mini-player window proves nothing",
+                    ForegroundPicker.pick(miniOnly,
                             "com.ronnie.gatekeeper") == null);
-            // PiP over launcher: launcher picked (genuine leave proof).
-            java.util.List<ForegroundPicker.Win> pipHome =
+            // Mini-player over launcher: launcher picked (genuine leave).
+            java.util.List<ForegroundPicker.Win> miniHome =
                     new java.util.ArrayList<>();
-            pipHome.add(new ForegroundPicker.Win(yt,
+            miniHome.add(new ForegroundPicker.Win(yt,
                     ForegroundPicker.TYPE_APPLICATION, false, false, 9, true));
-            pipHome.add(new ForegroundPicker.Win("com.oppo.launcher",
+            miniHome.add(new ForegroundPicker.Win("com.oppo.launcher",
                     ForegroundPicker.TYPE_APPLICATION, true, true, 1));
-            check("v4.1 PiP over launcher picks launcher",
+            check("mini-player over launcher picks launcher",
                     "com.oppo.launcher".equals(ForegroundPicker.pick(
-                            pipHome, "com.ronnie.gatekeeper")));
+                            miniHome, "com.ronnie.gatekeeper")));
             // Inactive+unfocused kept-alive YT window: no proof.
             java.util.List<ForegroundPicker.Win> stale =
                     new java.util.ArrayList<>();
@@ -1893,23 +1973,8 @@ public class TestMain {
                     p.appBlockRemainingMs(YT, t0 + HOUR + 15 * MIN
                             - 30 * MIN), 45 * MIN);
         }
-        // PiP: allowed only inside a live session.
+        // Foreground fallback entry detection.
         {
-            java.util.List<ForegroundPicker.Win> wins =
-                    new java.util.ArrayList<>();
-            wins.add(new ForegroundPicker.Win(
-                    "com.google.android.youtube", 1, true, true, 5, true));
-            wins.add(new ForegroundPicker.Win(
-                    "com.miui.home", 1, true, true, 1, false));
-            check("pip: youtube pip detected",
-                    "com.google.android.youtube".equals(
-                            ForegroundPicker.pipPackage(wins)));
-            check("pip: allowed in session",
-                    ForegroundPicker.pipWatchAllowed(Prefs.STATE_SESSION));
-            check("pip: blocked during app block",
-                    !ForegroundPicker.pipWatchAllowed(Prefs.STATE_BLOCKED));
-            check("pip: blocked with no session",
-                    !ForegroundPicker.pipWatchAllowed(Prefs.STATE_FREE));
             check("fallback: instagram entry detected",
                     ForegroundPicker.isGuardedEntry(
                             "com.instagram.android", "com.miui.home"));

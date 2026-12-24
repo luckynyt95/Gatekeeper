@@ -1,0 +1,1 @@
+Stronger Reels/Shorts detection, including the Instagram long-press preview. Setup buttons now reflect the real notification and battery settings and open the correct system page when a dialog no longer appears. Still no internet permission and no permanent notification.

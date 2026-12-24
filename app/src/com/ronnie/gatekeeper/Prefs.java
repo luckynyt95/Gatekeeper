@@ -253,6 +253,22 @@ final class Prefs {
         }
     }
 
+    // Setup permission attempts, so a button whose system dialog
+    // no longer appears can fall back to the settings page where
+    // the change can actually be made.
+    boolean notificationsAsked() {
+        return sp.getBoolean("notifications_asked", false);
+    }
+    void markNotificationsAsked() {
+        sp.edit().putBoolean("notifications_asked", true).apply();
+    }
+    boolean batteryExemptionAsked() {
+        return sp.getBoolean("battery_exemption_asked", false);
+    }
+    void markBatteryExemptionAsked() {
+        sp.edit().putBoolean("battery_exemption_asked", true).apply();
+    }
+
     /**
      * Pure parse of Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
      * (colon-separated flattened component names, long or short

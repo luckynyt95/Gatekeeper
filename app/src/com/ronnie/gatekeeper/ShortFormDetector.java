@@ -38,13 +38,15 @@ import java.util.Set;
  *    unreachable. Only viewer/player-specific markers flag
  *    there — i.e. actually opening a Reel from the profile
  *    grid still blocks, browsing the profile never does.
- *  - LONG-PRESS PREVIEW / PEEK (v1.10): long-pressing a Reel in
+ *  - LONG-PRESS PREVIEW / PEEK: long-pressing a Reel in
  *    Search/Explore (or a profile/DM grid) opens a small preview
  *    window where the Reel actually plays — that is watching
- *    Reels, so it blocks like the viewer. A preview/peek
- *    container with clips/reels media inside flags; a plain
- *    post/photo preview (no clips markers), story preview
- *    (reel_viewer_*), and grid thumbnails never do.
+ *    Reels, so it blocks like the viewer. The preview state is
+ *    recognised by structure, not one fragile ID: a preview/menu
+ *    container plus playing-media signals (video surface,
+ *    audio/mute control) flags. A plain post/photo preview
+ *    (menu, but no playing media), story preview
+ *    (reel_viewer_*), feed playback, and grid thumbnails never do.
  *
  * Instagram/YouTube UI updates can rename IDs, so the lists are
  * deliberately broad and easy to extend. Gate-level budgets remain
@@ -77,8 +79,8 @@ final class ShortFormDetector {
         Node add(Node child) { children.add(child); return this; }
     }
 
-    static final int MAX_NODES = 700;
-    static final int MAX_DEPTH = 16;
+    static final int MAX_NODES = 1600;
+    static final int MAX_DEPTH = 24;
     /** Below this many visible nodes a scan proves nothing. */
     static final int MIN_CONCLUSIVE_NODES = 12;
 
@@ -145,10 +147,36 @@ final class ShortFormDetector {
     // EXCLUDED_CONTAINER so grid thumbnails under it never count
     // as medium evidence — only the combo below flags.
     private static final String[] PREVIEW_CONTAINER_ID = {
-            "preview", "peek",
+            "preview", "peek", "contextual", "media_context",
+            "context_menu", "preview_menu", "peek_menu",
     };
     private static final String[] PREVIEW_CONTAINER_CLASS = {
-            "peek", "previewdialog", "mediapreview",
+            "peek", "previewdialog", "mediapreview", "previewview",
+            "contextmenu", "contextualpreview",
+    };
+    // Playing-media signals inside a preview. A photo preview has
+    // none of these; a playing Reel has a video surface and an
+    // audio/mute control.
+    private static final String[] AUDIO_ID = {
+            "mute", "audio", "sound_on", "sound_off", "volume",
+    };
+    private static final String[] VIDEO_ID = {
+            "video_container", "video_player", "media_video",
+            "video_view", "player_container", "video_surface",
+    };
+    private static final String[] VIDEO_CLASS = {
+            "surfaceview", "textureview", "videoview",
+            "exoplayer", "playerview",
+    };
+    // Action-menu signals shown with the preview (Like / Share /
+    // View profile / Repost). The menu alone proves nothing —
+    // photo previews show it too — it only counts combined with
+    // playing-media signals above.
+    private static final String[] MENU_ID = {
+            "context_menu", "preview_menu", "peek_menu",
+            "media_menu", "action_menu", "options_menu",
+            "menu_container", "menu_item", "view_profile",
+            "repost",
     };
     // Grid/entry-point lookalikes that must never flag, even
     // inside a preview container or with a preview-flavoured ID.
@@ -246,6 +274,16 @@ final class ShortFormDetector {
      *         should keep its previous belief).
      */
     static int scan(int app, Node root) {
+        return scan(app, root, false);
+    }
+
+    /**
+     * @param previewWatch true shortly after a long-press inside
+     *        Instagram: the small preview window is expected, so
+     *        playing-media + action-menu structure in any window
+     *        is enough even if the container IDs are unknown.
+     */
+    static int scan(int app, Node root, boolean previewWatch) {
         if (root == null) return -1;
         Set<String> mediumIds = new HashSet<>();
         int visited = 0;
@@ -253,6 +291,11 @@ final class ShortFormDetector {
         boolean viewerStrong = false;  // viewer/player-specific
         boolean weakStrong = false;    // desc marker / selected tab
         boolean profileSurface = false;
+        boolean storySurface = false;
+        boolean previewContainer = false;
+        boolean previewMenu = false;
+        boolean audioControl = false;
+        boolean videoSurface = false;
         ArrayDeque<Frame> stack = new ArrayDeque<>();
         stack.push(new Frame(root, 0, false, false));
         while (!stack.isEmpty() && visited < MAX_NODES) {
@@ -276,7 +319,32 @@ final class ShortFormDetector {
                 // reel_* naming that must stay detectable.
                 boolean story = app == Prefs.APP_INSTAGRAM
                         && (containsAny(id, STORY_ID)
-                                || desc.startsWith("story"));
+                                || id.startsWith("story_")
+                                || id.contains("_story_")
+                                || desc.startsWith("story")
+                                || desc.contains("view story"));
+                if (story) storySurface = true;
+                if (app == Prefs.APP_INSTAGRAM && !story) {
+                    if (containsAny(id, PREVIEW_CONTAINER_ID)
+                            || containsAny(cls,
+                                    PREVIEW_CONTAINER_CLASS)) {
+                        previewContainer = true;
+                    }
+                    if (containsAny(id, MENU_ID)
+                            || desc.equals("view profile")
+                            || desc.equals("repost")) {
+                        previewMenu = true;
+                    }
+                    if (containsAny(id, AUDIO_ID)
+                            || desc.contains("mute")
+                            || desc.contains("original audio")) {
+                        audioControl = true;
+                    }
+                    if (containsAny(id, VIDEO_ID)
+                            || containsAny(cls, VIDEO_CLASS)) {
+                        videoSurface = true;
+                    }
+                }
                 if (!story) {
                     boolean descMarker = app == Prefs.APP_INSTAGRAM
                             ? desc.contains("reels player")
@@ -323,6 +391,25 @@ final class ShortFormDetector {
         // The actual full-screen viewer/player flags anywhere,
         // including opened from a profile/channel grid.
         if (viewerStrong) return 1;
+        // Long-press preview playing a Reel: preview/menu
+        // structure combined with playing-media signals. This
+        // flags even in a small preview window tree and even
+        // with a profile header behind it. Photo previews (menu
+        // without playing media), feed playback (playing media
+        // without preview/menu structure), and story previews
+        // never flag here.
+        if (app == Prefs.APP_INSTAGRAM && !storySurface) {
+            boolean playing = audioControl || videoSurface;
+            boolean previewPlaying =
+                    (previewContainer && playing
+                            && (previewMenu || audioControl
+                                    || previewWatch))
+                    || (previewMenu && audioControl
+                            && (videoSurface || previewWatch))
+                    || (previewWatch && previewMenu && playing)
+                    || (previewWatch && audioControl && videoSurface);
+            if (previewPlaying) return 1;
+        }
         // Browsing a profile/channel never flags on weak evidence:
         // its grid, tabs and thumbnails are full of clips/shorts
         // markers that are entry points, not the viewer (v4.1 —
