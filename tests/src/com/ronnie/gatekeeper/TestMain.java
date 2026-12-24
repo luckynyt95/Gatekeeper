@@ -1302,6 +1302,84 @@ public class TestMain {
                     node("com.instagram.android:id/clips_caption", "", "")));
             eq("v4.1 IG ambiguous clips chrome not flagged",
                     ShortFormDetector.scan(IG, chrome), 0);
+
+            // ---- v1.10 long-press preview/peek window.
+            // Search/Explore grid itself: reel thumbnails only.
+            ShortFormDetector.Node searchGrid = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/search_results", "", "",
+                            node("com.instagram.android:id/clips_preview_thumbnail", "", ""),
+                            node("com.instagram.android:id/clips_thumbnail", "", ""),
+                            node("com.instagram.android:id/media_thumbnail", "", ""))));
+            eq("v1.10 IG search grid thumbnails not flagged",
+                    ShortFormDetector.scan(IG, searchGrid), 0);
+            // Long-press Reel in Search: small preview window
+            // with the Reel playing inside = watching Reels.
+            ShortFormDetector.Node reelPreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/search_results", "", "",
+                            node("com.instagram.android:id/clips_thumbnail", "", "")),
+                    node("com.instagram.android:id/preview_container", "", "",
+                            node("com.instagram.android:id/clips_video_container", "", ""),
+                            node("com.instagram.android:id/clips_action_bar", "", ""))));
+            eq("v1.10 IG long-press Reel preview flagged",
+                    ShortFormDetector.scan(IG, reelPreview), 1);
+            // Preview container variant: peek + clips media only.
+            ShortFormDetector.Node peekReel = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/peek_container", "", "",
+                            node("com.instagram.android:id/clips_media", "", ""))));
+            eq("v1.10 IG peek Reel preview flagged",
+                    ShortFormDetector.scan(IG, peekReel), 1);
+            // Specific preview-player ID alone flags.
+            ShortFormDetector.Node clipsPreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/clips_preview_container", "", "")));
+            eq("v1.10 IG clips_preview_container flagged",
+                    ShortFormDetector.scan(IG, clipsPreview), 1);
+            // Long-press PHOTO/POST preview: no clips markers,
+            // must stay allowed.
+            ShortFormDetector.Node postPreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/preview_container", "", "",
+                            node("com.instagram.android:id/media_image", "", ""),
+                            node("com.instagram.android:id/like_button", "", ""),
+                            node("com.instagram.android:id/comment_button", "", ""),
+                            node("com.instagram.android:id/share_button", "", ""))));
+            eq("v1.10 IG long-press post preview NOT flagged",
+                    ShortFormDetector.scan(IG, postPreview), 0);
+            // Long-press video POST preview (non-Reel video):
+            // media/video markers only, no clips/reels = allowed.
+            ShortFormDetector.Node videoPostPreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/peek_container", "", "",
+                            node("com.instagram.android:id/media_video_container", "", ""),
+                            node("com.instagram.android:id/video_controls", "", ""))));
+            eq("v1.10 IG long-press video post preview NOT flagged",
+                    ShortFormDetector.scan(IG, videoPostPreview), 0);
+            // Story preview inside preview container: never flags.
+            ShortFormDetector.Node storyPreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/preview_container", "", "",
+                            node("com.instagram.android:id/reel_viewer_media", "", ""),
+                            node("com.instagram.android:id/reel_viewer_progress", "", ""))));
+            eq("v1.10 IG story preview NOT flagged",
+                    ShortFormDetector.scan(IG, storyPreview), 0);
+            // Reel preview opened from a profile grid: watching,
+            // so it flags even though profile browsing does not.
+            ShortFormDetector.Node profilePreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/profile_header", "", ""),
+                    node("com.instagram.android:id/preview_container", "", "",
+                            node("com.instagram.android:id/clips_media", "", ""))));
+            eq("v1.10 IG profile Reel preview flagged",
+                    ShortFormDetector.scan(IG, profilePreview), 1);
+            // Reel preview opened from DMs: flags; DM list with
+            // reel thumbnails does not.
+            ShortFormDetector.Node dmPreview = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/direct_inbox", "", ""),
+                    node("com.instagram.android:id/preview_container", "", "",
+                            node("com.instagram.android:id/clips_media", "", ""))));
+            eq("v1.10 IG DM Reel preview flagged",
+                    ShortFormDetector.scan(IG, dmPreview), 1);
+            ShortFormDetector.Node dmList = pad(node("", "FrameLayout", "",
+                    node("com.instagram.android:id/direct_inbox", "", "",
+                            node("com.instagram.android:id/clips_thumbnail", "", ""),
+                            node("com.instagram.android:id/clips_preview_thumbnail", "", ""))));
+            eq("v1.10 IG DM list thumbnails NOT flagged",
+                    ShortFormDetector.scan(IG, dmList), 0);
         }
 
         // ---- v4.1 arbiter: fail toward gone

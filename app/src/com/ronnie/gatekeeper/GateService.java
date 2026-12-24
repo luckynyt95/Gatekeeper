@@ -197,6 +197,7 @@ public class GateService extends AccessibilityService {
                 info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                         | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                         | AccessibilityEvent.TYPE_VIEW_CLICKED
+                        | AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
                         | AccessibilityEvent.TYPE_VIEW_SCROLLED
                         | AccessibilityEvent.TYPE_VIEW_SELECTED;
                 info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
@@ -355,11 +356,30 @@ public class GateService extends AccessibilityService {
             return;
         }
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED
+                || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
                 || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
                 || type == AccessibilityEvent.TYPE_VIEW_SELECTED) {
             // Tab selection (Reels/Shorts tab tapped) is a strong
             // navigation signal: foreground proof + urgent scan.
             onInteractionEvent(pkg, cls);
+            if (type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
+                // Long-press opens the small preview/peek window
+                // (v1.10): it animates in after the event, so
+                // re-scan once it has settled. The detector only
+                // flags Reel/video previews — photo/post previews
+                // stay allowed.
+                final int app = Prefs.appForPackage(pkg);
+                if (app >= 0) {
+                    handler.postDelayed(() -> {
+                        lastScanAtMs[app] = 0;
+                        scheduleShortFormScanUrgent(app);
+                    }, 450);
+                    handler.postDelayed(() -> {
+                        lastScanAtMs[app] = 0;
+                        scheduleShortFormScanUrgent(app);
+                    }, 1_000);
+                }
+            }
             return;
         }
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
@@ -630,20 +650,69 @@ public class GateService extends AccessibilityService {
         if (overlayKind == OVERLAY_GATE
                 || overlayKind == OVERLAY_CELEBRATE
                 || overlayKind == OVERLAY_APP_BLOCK) return;
-        AccessibilityNodeInfo root = null;
+        // Scan EVERY active/focused window of the guarded app,
+        // not just the main one (v1.10): the long-press preview
+        // is a separate small window over Search/Explore, and
+        // getRootInActiveWindow() can keep returning the grid
+        // behind it — which is how Reel previews slipped past.
+        // Other apps' windows (keyboard, our overlay, PiP) are
+        // never inspected.
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
         try {
-            root = getRootInActiveWindow();
-        } catch (Exception ignored) {}
-        if (root == null) return;
-        try {
-            CharSequence rootPkg = root.getPackageName();
-            if (rootPkg == null
-                    || !Prefs.APP_PACKAGES[app].equals(rootPkg.toString())) {
-                return; // not the guarded app's window: never inspect
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo root = null;
+                    try { root = w.getRoot(); }
+                    catch (Exception ignored) {}
+                    boolean keep = false;
+                    if (root != null) {
+                        try {
+                            CharSequence rp = root.getPackageName();
+                            keep = rp != null
+                                    && Prefs.APP_PACKAGES[app]
+                                            .equals(rp.toString())
+                                    && (w.isActive() || w.isFocused())
+                                    && !w.isInPictureInPictureMode();
+                        } catch (Exception ignored) {}
+                    }
+                    if (keep) roots.add(root);
+                    else if (root != null) {
+                        try { root.recycle(); }
+                        catch (Exception ignored) {}
+                    }
+                    try { w.recycle(); } catch (Exception ignored) {}
+                }
             }
+        } catch (Exception ignored) {}
+        if (roots.isEmpty()) {
+            AccessibilityNodeInfo root = null;
+            try { root = getRootInActiveWindow(); }
+            catch (Exception ignored) {}
+            if (root != null) {
+                CharSequence rp = null;
+                try { rp = root.getPackageName(); }
+                catch (Exception ignored) {}
+                if (rp != null && Prefs.APP_PACKAGES[app]
+                        .equals(rp.toString())) {
+                    roots.add(root);
+                } else {
+                    try { root.recycle(); }
+                    catch (Exception ignored) {}
+                }
+            }
+        }
+        if (roots.isEmpty()) return;
+        try {
             lastScanAtMs[app] = System.currentTimeMillis();
-            ShortFormDetector.Node snapshot = snapshotTree(root);
-            int verdict = ShortFormDetector.scan(app, snapshot);
+            int verdict = -1;
+            for (AccessibilityNodeInfo root : roots) {
+                int v = ShortFormDetector.scan(app,
+                        snapshotTree(root));
+                if (v == 1) { verdict = 1; break; }
+                if (v == 0) verdict = 0;
+            }
             if (verdict < 0) return; // inconclusive: keep prior belief
             boolean was = shortForm[app];
             shortForm[app] = verdict == 1;
@@ -677,7 +746,9 @@ public class GateService extends AccessibilityService {
         } catch (Exception ignored) {
             // Detection must never crash the gate.
         } finally {
-            try { root.recycle(); } catch (Exception ignored) {}
+            for (AccessibilityNodeInfo root : roots) {
+                try { root.recycle(); } catch (Exception ignored) {}
+            }
         }
     }
 

@@ -38,6 +38,13 @@ import java.util.Set;
  *    unreachable. Only viewer/player-specific markers flag
  *    there — i.e. actually opening a Reel from the profile
  *    grid still blocks, browsing the profile never does.
+ *  - LONG-PRESS PREVIEW / PEEK (v1.10): long-pressing a Reel in
+ *    Search/Explore (or a profile/DM grid) opens a small preview
+ *    window where the Reel actually plays — that is watching
+ *    Reels, so it blocks like the viewer. A preview/peek
+ *    container with clips/reels media inside flags; a plain
+ *    post/photo preview (no clips markers), story preview
+ *    (reel_viewer_*), and grid thumbnails never do.
  *
  * Instagram/YouTube UI updates can rename IDs, so the lists are
  * deliberately broad and easy to extend. Gate-level budgets remain
@@ -82,6 +89,11 @@ final class ShortFormDetector {
                 "clips_video_container", "clips_viewer_media",
                 "clips_swipe_refresh", "reels_viewer_root",
                 "clips_pager", "reels_pager", "clips_swipe",
+                // Long-press preview/peek player (v1.10). The
+                // thumbnail/grid guard in scan() keeps grid items
+                // named e.g. clips_preview_thumbnail from flagging.
+                "clips_preview", "reel_preview", "reels_preview",
+                "clips_peek", "reels_peek", "peek_clips",
                 // NOTE: clips_action/caption/music/profile/like/
                 // comment/share/toolbar/header/controls/progress/
                 // overlay are deliberately NOT strong: variants of
@@ -104,7 +116,7 @@ final class ShortFormDetector {
     // viewer/player surfaces use.
     private static final String[][] STRONG_CLASS = {
             {"clipsviewer", "reelsviewer", "clipsfragment",
-             "clipviewer"},
+             "clipviewer", "clipspeek", "reelspeek", "peekclips"},
             {"shortsplayer", "reelplayer", "shortsfragment",
              "reelwatchfragment", "shortswatch"},
     };
@@ -124,6 +136,24 @@ final class ShortFormDetector {
             "grid", "thumbnail", "preview", "search_results",
             "explore", "direct_inbox", "inbox",
             "profile", "channel",
+    };
+
+    // Long-press preview/peek dialog containers (v1.10). The
+    // container alone proves nothing (post/photo previews use it
+    // too); clips/reels media INSIDE it means a Reel is playing
+    // in the small window. "preview" also stays in
+    // EXCLUDED_CONTAINER so grid thumbnails under it never count
+    // as medium evidence — only the combo below flags.
+    private static final String[] PREVIEW_CONTAINER_ID = {
+            "preview", "peek",
+    };
+    private static final String[] PREVIEW_CONTAINER_CLASS = {
+            "peek", "previewdialog", "mediapreview",
+    };
+    // Grid/entry-point lookalikes that must never flag, even
+    // inside a preview container or with a preview-flavoured ID.
+    private static final String[] THUMBNAIL_ID = {
+            "thumbnail", "grid", "view_count", "play_count",
     };
 
     // Instagram Stories live under reel_viewer_* / story_* — never
@@ -198,10 +228,13 @@ final class ShortFormDetector {
         final Node node;
         final int depth;
         final boolean excluded;
-        Frame(Node node, int depth, boolean excluded) {
+        final boolean preview; // inside a preview/peek container
+        Frame(Node node, int depth, boolean excluded,
+              boolean preview) {
             this.node = node;
             this.depth = depth;
             this.excluded = excluded;
+            this.preview = preview;
         }
     }
 
@@ -221,7 +254,7 @@ final class ShortFormDetector {
         boolean weakStrong = false;    // desc marker / selected tab
         boolean profileSurface = false;
         ArrayDeque<Frame> stack = new ArrayDeque<>();
-        stack.push(new Frame(root, 0, false));
+        stack.push(new Frame(root, 0, false, false));
         while (!stack.isEmpty() && visited < MAX_NODES) {
             Frame f = stack.pop();
             visited++;
@@ -250,8 +283,21 @@ final class ShortFormDetector {
                                     || desc.startsWith("reel by")
                             : desc.contains("shorts player")
                                     || desc.contains("shorts video");
-                    if (containsAny(id, STRONG_ID[app])
-                            || containsAny(cls, STRONG_CLASS[app])) {
+                    boolean thumbnail = containsAny(id, THUMBNAIL_ID);
+                    // Long-press preview combo (v1.10, IG only):
+                    // a preview/peek container holding clips/reels
+                    // media = a Reel playing in the small window.
+                    // Photo/post previews carry no clips markers
+                    // and stay allowed; thumbnails never count.
+                    boolean previewReel = app == Prefs.APP_INSTAGRAM
+                            && f.preview && !thumbnail
+                            && (containsAny(id, MEDIUM_ID[app])
+                                    || descMarker);
+                    if (previewReel
+                            || (!thumbnail
+                                    && (containsAny(id, STRONG_ID[app])
+                                            || containsAny(cls,
+                                                    STRONG_CLASS[app])))) {
                         viewerStrong = true;
                     } else if (descMarker
                             || (f.node.selected
@@ -264,10 +310,13 @@ final class ShortFormDetector {
                     }
                 }
             }
+            boolean preview = f.preview
+                    || containsAny(id, PREVIEW_CONTAINER_ID)
+                    || containsAny(cls, PREVIEW_CONTAINER_CLASS);
             if (f.depth < MAX_DEPTH) {
                 for (int i = f.node.children.size() - 1; i >= 0; i--) {
                     stack.push(new Frame(f.node.children.get(i),
-                            f.depth + 1, excluded));
+                            f.depth + 1, excluded, preview));
                 }
             }
         }
