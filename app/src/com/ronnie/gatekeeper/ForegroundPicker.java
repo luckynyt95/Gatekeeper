@@ -143,4 +143,32 @@ final class ForegroundPicker {
                 && !Prefs.APP_PACKAGES[Prefs.APP_YOUTUBE]
                         .equals(knownForegroundPkg);
     }
+
+    /** Guarded app proven foreground but not yet known (either app). */
+    static boolean isGuardedEntry(String pickedPkg,
+                                  String knownForegroundPkg) {
+        return Prefs.appForPackage(pickedPkg) >= 0
+                && !pickedPkg.equals(knownForegroundPkg);
+    }
+
+    /** Package of a picture-in-picture window, or null. */
+    static String pipPackage(List<Win> windows) {
+        if (windows == null) return null;
+        for (Win w : windows) {
+            if (w != null && w.pip && w.pkg != null
+                    && Prefs.appForPackage(w.pkg) >= 0) {
+                return w.pkg;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * PiP is watching, so it is allowed only inside a live timed
+     * session (and then the timer keeps running). No session or
+     * whole-app block = PiP must be closed/covered, never a bypass.
+     */
+    static boolean pipWatchAllowed(int state) {
+        return state == Prefs.STATE_SESSION;
+    }
 }

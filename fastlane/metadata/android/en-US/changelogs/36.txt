@@ -1,0 +1,1 @@
+Timer accuracy hardening: exact in-app timing for Instagram and YouTube, unlock and foreground recovery, picture-in-picture can no longer bypass a block, and stronger keep-alive restart on phones that close background apps.

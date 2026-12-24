@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        KeepAliveService.startIfNeeded(this);
         refresh();
         handler.removeCallbacks(refresher);
         handler.postDelayed(refresher, 1000);

@@ -1786,6 +1786,139 @@ public class TestMain {
                     p2.scrollCapMin(YT), 0);
         }
 
+
+        // ---- Timer audit: exact, no drift/slow/stop in-app ----
+        // Both apps x all intentions, 15 min, ticker every 500ms
+        // with deterministic jitter/gaps; remaining must equal
+        // 900000-elapsed at every tick, expiry exactly at 15:00.
+        for (int app = 0; app < Prefs.APP_COUNT; app++) {
+            for (int intent = 0; intent < 3; intent++) {
+                Map<String, Object> disk = new HashMap<>();
+                Prefs p = new Prefs(new Context(disk));
+                if (intent == Prefs.INTENT_SCROLL) {
+                    p.setScrollCapMin(app, 30, t0);
+                }
+                String tag = "timer app" + app + " intent" + intent;
+                check(tag + " starts 15m",
+                        p.startSession(app, intent, 15, t0));
+                long now = t0;
+                boolean exact = true;
+                int tick = 0;
+                while (now < t0 + 15 * MIN) {
+                    long step = 500 + ((tick * 137L) % 700);
+                    if (tick % 97 == 50) step += 4_321; // handler gap
+                    now = Math.min(now + step, t0 + 15 * MIN);
+                    int state = p.reconcileState(app, now);
+                    long want = t0 + 15 * MIN - now;
+                    if (now < t0 + 15 * MIN) {
+                        if (state != Prefs.STATE_SESSION
+                                || p.sessionRemainingMs(app, now) != want) {
+                            exact = false;
+                        }
+                    } else if (state != Prefs.STATE_BLOCKED) {
+                        exact = false;
+                    }
+                    tick++;
+                }
+                check(tag + " exact every tick, expiry at 15:00", exact);
+                eq(tag + " tracked exactly 15m",
+                        p.trackedMs("2026-12-14", app, intent), 15 * MIN);
+                eq(tag + " block ends 45m after expiry",
+                        p.appBlockRemainingMs(app, t0 + 15 * MIN), 45 * MIN);
+            }
+        }
+        // Pause/resume cycles: only in-app time counts, double
+        // pause/resume never double-counts or refunds.
+        for (int app = 0; app < Prefs.APP_COUNT; app++) {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.startSession(app, Prefs.INTENT_FIRST, 15, t0);
+            long inApp = 0, now = t0;
+            long[] stretches = {61_000, 179_000, 5_000, 300_000, 354_999};
+            for (long stretch : stretches) {
+                now += stretch; inApp += stretch;
+                p.reconcileState(app, now);
+                p.pauseSession(app, now);
+                p.pauseSession(app, now + 10 * MIN); // double pause
+                eq("timer app" + app + " paused exact",
+                        p.sessionRemainingMs(app, now + 3 * HOUR),
+                        15 * MIN - inApp);
+                now += 47 * MIN; // away / locked
+                p.resumeSession(app, now);
+                p.resumeSession(app, now); // double resume
+                eq("timer app" + app + " resumed exact",
+                        p.sessionRemainingMs(app, now), 15 * MIN - inApp);
+            }
+            eq("timer app" + app + " 1ms left before expiry",
+                    p.sessionRemainingMs(app, now), 1);
+            eq("timer app" + app + " expiry exact after cycles",
+                    p.reconcileState(app, now + 1), Prefs.STATE_BLOCKED);
+            eq("timer app" + app + " tracked exact after cycles",
+                    p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
+                    15 * MIN);
+        }
+        // Checkpoint survives process kill: no refunded time.
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.startSession(IG, Prefs.INTENT_SECOND, 15, t0);
+            p.reconcileState(IG, t0 + 10 * MIN); // checkpoint commit
+            Prefs p2 = new Prefs(new Context(disk)); // killed+revived
+            p2.pauseStaleSession(IG, t0 + 40 * MIN, 3_000);
+            eq("timer kill: remaining as of checkpoint, no refund",
+                    p2.sessionRemainingMs(IG, t0 + 40 * MIN), 5 * MIN);
+            p2.resumeSession(IG, t0 + 40 * MIN);
+            eq("timer kill: expiry 5m after resume",
+                    p2.reconcileState(IG, t0 + 45 * MIN),
+                    Prefs.STATE_BLOCKED);
+        }
+        // Wall-clock jumps cannot stretch/shrink a session/block.
+        {
+            Map<String, Object> disk = new HashMap<>();
+            Prefs p = new Prefs(new Context(disk));
+            p.startSession(YT, Prefs.INTENT_FIRST, 15, t0);
+            p.correctClockJump(YT, -HOUR); // clock set back 1h
+            eq("timer clock-back: remaining unchanged",
+                    p.sessionRemainingMs(YT, t0 - HOUR + 5 * MIN),
+                    10 * MIN);
+            p.correctClockJump(YT, 2 * HOUR); // then forward 2h
+            eq("timer clock-forward: remaining unchanged",
+                    p.sessionRemainingMs(YT, t0 + HOUR + 5 * MIN),
+                    10 * MIN);
+            eq("timer clock jumps: expiry still exact",
+                    p.reconcileState(YT, t0 + HOUR + 15 * MIN),
+                    Prefs.STATE_BLOCKED);
+            p.correctClockJump(YT, -30 * MIN);
+            eq("timer clock-back: block not stretched",
+                    p.appBlockRemainingMs(YT, t0 + HOUR + 15 * MIN
+                            - 30 * MIN), 45 * MIN);
+        }
+        // PiP: allowed only inside a live session.
+        {
+            java.util.List<ForegroundPicker.Win> wins =
+                    new java.util.ArrayList<>();
+            wins.add(new ForegroundPicker.Win(
+                    "com.google.android.youtube", 1, true, true, 5, true));
+            wins.add(new ForegroundPicker.Win(
+                    "com.miui.home", 1, true, true, 1, false));
+            check("pip: youtube pip detected",
+                    "com.google.android.youtube".equals(
+                            ForegroundPicker.pipPackage(wins)));
+            check("pip: allowed in session",
+                    ForegroundPicker.pipWatchAllowed(Prefs.STATE_SESSION));
+            check("pip: blocked during app block",
+                    !ForegroundPicker.pipWatchAllowed(Prefs.STATE_BLOCKED));
+            check("pip: blocked with no session",
+                    !ForegroundPicker.pipWatchAllowed(Prefs.STATE_FREE));
+            check("fallback: instagram entry detected",
+                    ForegroundPicker.isGuardedEntry(
+                            "com.instagram.android", "com.miui.home"));
+            check("fallback: known instagram not entry",
+                    !ForegroundPicker.isGuardedEntry(
+                            "com.instagram.android",
+                            "com.instagram.android"));
+        }
+
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

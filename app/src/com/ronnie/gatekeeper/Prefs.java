@@ -566,6 +566,14 @@ final class Prefs {
                             long toMs, boolean commit) {
         if (toMs <= fromMs) return;
         SharedPreferences.Editor ed = sp.edit();
+        accrueInto(ed, app, intention, fromMs, toMs);
+        if (commit) ed.commit(); else ed.apply();
+    }
+
+    /** Accrue into a caller-owned editor (atomic with its writes). */
+    private void accrueInto(SharedPreferences.Editor ed, int app,
+                            int intention, long fromMs, long toMs) {
+        if (toMs <= fromMs) return;
         long cursor = fromMs;
         while (cursor < toMs) {
             long segEnd = Math.min(toMs, nextMidnightMs(cursor));
@@ -579,7 +587,6 @@ final class Prefs {
             }
             cursor = segEnd;
         }
-        if (commit) ed.commit(); else ed.apply();
     }
 
     /**
@@ -675,9 +682,9 @@ final class Prefs {
             accrueTime(app, intention, runningSince, expiryMs, true);
             return finishSession(app, intention, expiryMs, nowMs);
         }
-        accrueTime(app, intention, runningSince, nowMs, true);
-        sp.edit()
-                .putLong(stateKey(app, "session_remaining_ms"),
+        SharedPreferences.Editor ed = sp.edit();
+        accrueInto(ed, app, intention, runningSince, nowMs);
+        ed.putLong(stateKey(app, "session_remaining_ms"),
                         remaining - elapsed)
                 .putLong(stateKey(app, "session_running_since"), 0)
                 .commit();
@@ -715,6 +722,29 @@ final class Prefs {
                 .commit();
     }
 
+    /**
+     * Wall clock jumped by {@code driftMs} (user/NTP change) while
+     * monotonic time did not. Shift running-session and block
+     * anchors by the same amount so real elapsed time is unchanged:
+     * setting the clock back can never stretch a session, setting
+     * it forward can never expire one early.
+     */
+    void correctClockJump(int app, long driftMs) {
+        if (driftMs == 0) return;
+        SharedPreferences.Editor ed = sp.edit();
+        long runningSince = sessionRunningSince(app);
+        if (hasSession(app) && runningSince > 0) {
+            ed.putLong(stateKey(app, "session_running_since"),
+                    runningSince + driftMs);
+        }
+        long blockUntil = appBlockUntil(app);
+        if (blockUntil > 0) {
+            ed.putLong(stateKey(app, "app_block_until"),
+                    blockUntil + driftMs);
+        }
+        ed.commit();
+    }
+
     void clearSession(int app) {
         sp.edit()
                 .putBoolean(stateKey(app, "session_active"), false)
@@ -737,7 +767,7 @@ final class Prefs {
      * session — remaining picked time is remembered, for every
      * intention. A running one accrues into the tracker (and the
      * daily scrolling counter for scrolling), checkpointed with
-     * apply(); pause/start/block use commit(). Picked time
+     * commit(); pause/start/block use commit(). Picked time
      * running out imposes the 45-minute whole-app block.
      */
     int reconcileState(int app, long nowMs) {
@@ -759,12 +789,16 @@ final class Prefs {
             return finishSession(app, intention, expiryMs, nowMs);
         }
         if (elapsed >= 5_000) {
-            accrueTime(app, intention, runningSince, nowMs, false);
-            sp.edit()
-                    .putLong(stateKey(app, "session_remaining_ms"),
+            // commit(), not apply(): an async checkpoint lost to a
+            // process kill would refund already-spent time on
+            // reconnect (pauseStaleSession keeps stored remaining).
+            // One editor = stats + remaining + checkpoint atomic.
+            SharedPreferences.Editor ed = sp.edit();
+            accrueInto(ed, app, intention, runningSince, nowMs);
+            ed.putLong(stateKey(app, "session_remaining_ms"),
                             remaining - elapsed)
                     .putLong(stateKey(app, "session_running_since"), nowMs)
-                    .apply();
+                    .commit();
         }
         return STATE_SESSION;
     }

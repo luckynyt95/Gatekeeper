@@ -24,6 +24,15 @@ public class KeepAliveService extends Service {
     private static final String CHANNEL_ID = "gatekeeper_running";
     private static final int NOTIFICATION_ID = 1001;
 
+    private static volatile boolean running;
+
+    static boolean isRunning() { return running; }
+
+    /** Start only if not already foreground (cheap retry points). */
+    static void startIfNeeded(Context context) {
+        if (!running) start(context);
+    }
+
     static void start(Context context) {
         try {
             Intent intent = new Intent(context, KeepAliveService.class);
@@ -39,7 +48,29 @@ public class KeepAliveService extends Service {
     }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        running = true;
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        super.onDestroy();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Swiped from Recents (Xiaomi especially): try to come
+        // straight back. START_STICKY is the other half.
+        running = false;
+        start(this);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        running = true;
         NotificationManager nm = (NotificationManager)
                 getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
@@ -82,6 +113,7 @@ public class KeepAliveService extends Service {
         } catch (Exception ignored) {
             // If the system refuses foreground state, stop rather
             // than linger as a background service.
+            running = false;
             stopSelf();
         }
         return START_STICKY;
