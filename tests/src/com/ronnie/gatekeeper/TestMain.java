@@ -1609,6 +1609,107 @@ public class TestMain {
                                     "android.view.SurfaceView", ""))));
             eq("v1.15 IG Reels viewer opened flagged",
                     ShortFormDetector.scan(IG, viewerOpened), 1);
+
+            // ---- v1.16 preview card + search surface.
+            // Screenshot state: inset card (92% wide, 55% tall,
+            // offset from top) playing, original audio + mute,
+            // Like/Comment/Repost/Share/Report menu, inside a
+            // FULL-SCREEN window over a profile grid. Flags.
+            ShortFormDetector.Node cardSurf = node(
+                    "com.instagram.android:id/video_surface",
+                    "android.view.SurfaceView", "");
+            cardSurf.wFrac = 0.92f; cardSurf.hFrac = 0.55f;
+            cardSurf.topFrac = 0.08f;
+            ShortFormDetector.Node previewCardFs = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/profile_grid",
+                            "", ""),
+                    cardSurf,
+                    node("", "android.widget.ImageView", "mute"),
+                    node("", "", "original audio"),
+                    node("", "LinearLayout", "",
+                            node("", "", "like"),
+                            node("", "", "comment"),
+                            node("", "", "repost"),
+                            node("", "", "share"),
+                            node("", "", "report"))));
+            eq("v1.16 IG preview card full-screen flagged",
+                    ShortFormDetector.scan(IG, previewCardFs), 1);
+            eq("v1.16 IG preview card flags every scan",
+                    ShortFormDetector.scan(IG, previewCardFs), 1);
+            // Same menu over a PHOTO card: no playing surface.
+            ShortFormDetector.Node photoCardFs = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/media_image",
+                            "android.widget.ImageView", ""),
+                    node("", "LinearLayout", "",
+                            node("", "", "like"),
+                            node("", "", "comment"),
+                            node("", "", "repost"),
+                            node("", "", "share"),
+                            node("", "", "report"))));
+            eq("v1.16 IG photo preview card NOT flagged",
+                    ShortFormDetector.scan(IG, photoCardFs), 0);
+            // Feed video is full-bleed width: same menu icons
+            // and audio never flag.
+            ShortFormDetector.Node feedSurf = node(
+                    "com.instagram.android:id/video_surface",
+                    "android.view.SurfaceView", "");
+            feedSurf.wFrac = 1.0f; feedSurf.hFrac = 0.55f;
+            feedSurf.topFrac = 0.20f;
+            ShortFormDetector.Node feedFullBleed = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", "", feedSurf),
+                    node("", "", "mute"),
+                    node("", "", "like"),
+                    node("", "", "comment"),
+                    node("", "", "repost"),
+                    node("", "", "share")));
+            eq("v1.16 IG feed full-bleed video NOT flagged",
+                    ShortFormDetector.scan(IG, feedFullBleed), 0);
+            // Search tab: search bar + explore grid full of
+            // clips_* thumbnails + stale selected Reels tab.
+            // Search must be allowed, never a blocked popup.
+            ShortFormDetector.Node searchTab = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/search_bar",
+                            "", ""),
+                    node("com.instagram.android:id/explore_grid",
+                            "", "",
+                            node("com.instagram.android:id/clips_thumbnail",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_view_count",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_action_bar",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_caption",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_profile",
+                                    "", "")),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/clips_tab",
+                            "", "reels", true, true)));
+            eq("v1.16 IG search tab NOT flagged",
+                    ShortFormDetector.scan(IG, searchTab), 0);
+            // Preview card over search still flags.
+            ShortFormDetector.Node cardSurf2 = node(
+                    "com.instagram.android:id/video_surface",
+                    "android.view.SurfaceView", "");
+            cardSurf2.wFrac = 0.92f; cardSurf2.hFrac = 0.55f;
+            cardSurf2.topFrac = 0.08f;
+            ShortFormDetector.Node previewOverSearch = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/search_bar",
+                            "", ""),
+                    cardSurf2,
+                    node("", "", "like"),
+                    node("", "", "comment"),
+                    node("", "", "repost"),
+                    node("", "", "share"),
+                    node("", "", "report")));
+            eq("v1.16 IG preview card over search flagged",
+                    ShortFormDetector.scan(IG, previewOverSearch), 1);
         }
 
         // ---- v4.1 arbiter: fail toward gone

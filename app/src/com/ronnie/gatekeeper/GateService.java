@@ -929,7 +929,11 @@ public class GateService extends AccessibilityService {
                         || dl.equals("view profile")
                         || dl.equals("repost")
                         || dl.equals("like")
+                        || dl.equals("comment")
+                        || dl.equals("report")
                         || dl.equals("share")
+                        || dl.contains("search")
+                        || dl.contains("explore")
                         || dl.startsWith("story")
                         || dl.contains("view story")) {
                     desc = dl;
@@ -940,7 +944,28 @@ public class GateService extends AccessibilityService {
         boolean selected = false;
         try { visible = info.isVisibleToUser(); } catch (Exception ignored) {}
         try { selected = info.isSelected(); } catch (Exception ignored) {}
-        return new ShortFormDetector.Node(id, cls, desc, visible, selected);
+        ShortFormDetector.Node node =
+                new ShortFormDetector.Node(id, cls, desc, visible, selected);
+        // Bounds fractions only for plausible playing surfaces:
+        // the preview card is inset, feed video is full-bleed.
+        String clsLow2 = cls.toLowerCase(Locale.US);
+        if (clsLow2.contains("surfaceview")
+                || clsLow2.contains("textureview")
+                || clsLow2.contains("videoview")
+                || idLow.contains("video")) {
+            try {
+                android.graphics.Rect r = new android.graphics.Rect();
+                info.getBoundsInScreen(r);
+                android.util.DisplayMetrics dm =
+                        getResources().getDisplayMetrics();
+                if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                    node.wFrac = (float) r.width() / dm.widthPixels;
+                    node.hFrac = (float) r.height() / dm.heightPixels;
+                    node.topFrac = (float) r.top / dm.heightPixels;
+                }
+            } catch (Exception ignored) {}
+        }
+        return node;
     }
 
     /**

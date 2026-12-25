@@ -1,0 +1,1 @@
+Long-press Reel preview card now blocks in Search, feed and profile. Search and Explore stay fully usable. Feed, stories and photo previews are never blocked.

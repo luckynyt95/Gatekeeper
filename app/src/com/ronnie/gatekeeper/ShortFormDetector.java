@@ -63,6 +63,12 @@ final class ShortFormDetector {
         final String contentDesc; // only kept if it mentions short-form
         final boolean visible;    // isVisibleToUser at snapshot time
         final boolean selected;   // isSelected (bottom-nav tab state)
+        // Bounds as fractions of the screen (-1 = unknown).
+        // The long-press preview is an inset card inside a
+        // full-screen window: its playing surface is narrower
+        // than the screen and offset from the top, unlike
+        // full-bleed feed video. Geometry is state, not gesture.
+        float wFrac = -1, hFrac = -1, topFrac = -1;
         final List<Node> children = new ArrayList<>();
 
         Node(String viewId, String className, String contentDesc) {
@@ -201,6 +207,19 @@ final class ShortFormDetector {
             "channel", "direct_inbox", "inbox",
     };
 
+    // Search/Explore surface: any visible search/explore/
+    // discover ID means browsing, never the viewer. Medium
+    // evidence and a stale selected Reels tab are suppressed
+    // there; only the viewer or a preview card flags.
+    private static final String[] SEARCH_ID = {
+            "search", "explore", "discover",
+    };
+    // Preview action-menu items (content descriptions).
+    private static final String[] MENU_ACTION = {
+            "like", "comment", "repost", "share", "report",
+            "view profile",
+    };
+
     // Profile (IG) / channel (YT) surface markers. A visible hit
     // means he is browsing a profile/channel: weak evidence
     // (medium IDs, selected Reels/Shorts tab, descriptions) is
@@ -336,6 +355,10 @@ final class ShortFormDetector {
         // only there. A full-screen feed never gets this.
         boolean winVideo = false;
         boolean winAudio = false;
+        // Full-screen preview-card state (inset card + menu).
+        boolean cardVideo = false;
+        boolean audioAny = false;
+        Set<String> menuActions = new HashSet<>();
         ArrayDeque<Frame> stack = new ArrayDeque<>();
         stack.push(new Frame(root, 0, false, false, false));
         while (!stack.isEmpty() && visited < MAX_NODES) {
@@ -384,6 +407,30 @@ final class ShortFormDetector {
                 }
                 if (containsAny(id, BROWSE_ID[app])) {
                     browseSurface = true;
+                }
+                if (app == Prefs.APP_INSTAGRAM
+                        && (containsAny(id, SEARCH_ID)
+                                || desc.contains("search"))) {
+                    browseSurface = true;
+                }
+                if (app == Prefs.APP_INSTAGRAM) {
+                    for (String m : MENU_ACTION) {
+                        if (desc.equals(m)) menuActions.add(m);
+                    }
+                    if (containsAny(id, AUDIO_ID)
+                            || desc.contains("mute")
+                            || desc.contains("original audio")) {
+                        audioAny = true;
+                    }
+                    boolean videoNode = containsAny(id, VIDEO_ID)
+                            || containsAny(cls, VIDEO_CLASS);
+                    if (videoNode && f.node.wFrac >= 0.65f
+                            && f.node.wFrac <= 0.985f
+                            && f.node.hFrac >= 0.28f
+                            && f.node.hFrac <= 0.80f
+                            && f.node.topFrac >= 0.03f) {
+                        cardVideo = true;
+                    }
                 }
                 boolean story = app == Prefs.APP_INSTAGRAM
                         && (containsAny(id, STORY_ID)
@@ -469,6 +516,18 @@ final class ShortFormDetector {
             // and feed items (browse ancestor) never reach here.
             if (previewClips
                     || (previewVideo && previewAudio)) return 1;
+            // Inset preview card in a full-screen window: playing
+            // surface narrower than the screen + the preview
+            // action menu (incl. Report/Repost). Feed video is
+            // full-bleed width and never matches; a photo preview
+            // has no playing surface. Search/feed/story surfaces
+            // behind the card do not suppress it.
+            if (cardVideo && menuActions.size() >= 3
+                    && (menuActions.contains("report")
+                            || menuActions.contains("repost"))
+                    && (menuActions.size() >= 4 || audioAny)) {
+                return 1;
+            }
         }
         // Browsing a profile/channel/feed/search surface never
         // flags on medium evidence or a selected tab: on a
