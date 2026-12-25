@@ -577,7 +577,7 @@ public class MainActivity extends Activity {
                 File f = new File(getCacheDir(),
                         Diagnostics.FILE_NAME);
                 FileOutputStream out = new FileOutputStream(f);
-                out.write(Diagnostics.header("1.17", 42,
+                out.write(Diagnostics.header("1.18", 43,
                         Build.BRAND, Build.MODEL,
                         Build.VERSION.SDK_INT).getBytes("UTF-8"));
                 out.close();

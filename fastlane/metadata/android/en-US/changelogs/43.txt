@@ -1,0 +1,1 @@
+Search and Explore no longer trigger the Reels blocker. Preview detection fixes.

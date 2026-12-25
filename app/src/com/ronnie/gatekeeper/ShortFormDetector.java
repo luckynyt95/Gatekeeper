@@ -368,6 +368,7 @@ final class ShortFormDetector {
         boolean storyViewer = false; // actually watching a story
         // Preview-container subtree state (full-screen windows).
         boolean previewClips = false;
+        boolean previewClipsId = false;
         boolean previewVideo = false;
         boolean previewAudio = false;
         // Small-window state: nodes in a preview window can be
@@ -394,8 +395,16 @@ final class ShortFormDetector {
                     || containsAny(id, EXCLUDED_CONTAINER);
             boolean browseAncestor = f.browse
                     || containsAny(id, BROWSE_ANCESTOR);
+            // A preview CONTAINER holds the preview; a leaf
+            // thumbnail whose ID merely contains "preview"
+            // (grid image_preview cells) is an entry point.
+            boolean previewLeaf = cls.endsWith("imageview")
+                    || cls.endsWith("textview")
+                    || cls.endsWith("button")
+                    || containsAny(id, THUMBNAIL_ID)
+                    || id.contains("image_preview");
             boolean previewContainerNode =
-                    app == Prefs.APP_INSTAGRAM
+                    app == Prefs.APP_INSTAGRAM && !previewLeaf
                             && (containsAny(id, PREVIEW_CONTAINER_ID)
                                     || containsAny(cls,
                                             PREVIEW_CONTAINER_CLASS));
@@ -511,8 +520,10 @@ final class ShortFormDetector {
                                     || desc.contains("shorts video");
                     if (app == Prefs.APP_INSTAGRAM && previewHere
                             && !thumbnail) {
-                        if (containsAny(id, MEDIUM_ID[app])
-                                || descMarker) {
+                        if (containsAny(id, MEDIUM_ID[app])) {
+                            previewClips = true;
+                            previewClipsId = true;
+                        } else if (descMarker) {
                             previewClips = true;
                         }
                         if (containsAny(id, VIDEO_ID)
@@ -568,7 +579,7 @@ final class ShortFormDetector {
             // full-screen window, holding clips media or playing
             // media. Photo previews (no playing media, no clips)
             // and feed items (browse ancestor) never reach here.
-            if (previewClips
+            if (previewClipsId || (previewClips && previewVideo)
                     || (previewVideo && previewAudio)) return 1;
             // Preview action-menu variant: Like/Comment/Repost/
             // Share/Report list over a playing surface. Report

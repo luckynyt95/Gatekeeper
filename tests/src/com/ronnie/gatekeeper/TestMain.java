@@ -1812,6 +1812,31 @@ public class TestMain {
                             node("", "", "profile"))));
             eq("v1.17 IG viewer with nav search icon flagged",
                     ShortFormDetector.scan(IG, viewerWithNav), 1);
+            // Diagnostic-shaped Search grid: image_preview cells
+            // described "reel by" are thumbnails, not a preview.
+            ShortFormDetector.Node diagSearch = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.Button", "search"),
+                    node("com.instagram.android:id/recycler_view", "", "",
+                            node("com.instagram.android:id/layout_container",
+                                    "", "",
+                                    node("com.instagram.android:id/image_preview",
+                                            "android.widget.ImageView",
+                                            "reel by")),
+                            node("com.instagram.android:id/grid_card_layout_container",
+                                    "", "",
+                                    node("com.instagram.android:id/image_button",
+                                            "android.widget.ImageView", ""))),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true),
+                    node("", "", "home"), node("", "", "reels"),
+                    node("", "", "profile")));
+            eq("v1.18 IG diagnostic search grid NOT flagged",
+                    ShortFormDetector.scan(IG, diagSearch), 0);
+            eq("v1.18 IG diagnostic search grid stable",
+                    ShortFormDetector.scan(IG, diagSearch), 0);
             // Diagnostics: descriptions are whitelisted, content
             // never survives sanitising or formatting.
             check("v1.17 diag desc whitelist keeps controls",
