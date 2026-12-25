@@ -1,0 +1,1 @@
+Reel preview detection is now state-based: the preview window and the Reels viewer block, while feed scrolling and story viewing never do. Still no internet permission and no permanent notification.

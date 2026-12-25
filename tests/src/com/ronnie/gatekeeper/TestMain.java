@@ -1124,9 +1124,9 @@ public class TestMain {
                 }
                 eq(tag + " audit: 3 medium markers flagged",
                         ShortFormDetector.scan(app, pad(med)), 1);
-                eq(tag + " audit: desc marker flagged",
+                eq(tag + " audit: desc marker alone NOT flagged",
                         ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
-                                node("", "", descMarker[app])))), 1);
+                                node("", "", descMarker[app])))), 0);
                 eq(tag + " audit: other app's desc marker ignored",
                         ShortFormDetector.scan(app, pad(node("", "FrameLayout", "",
                                 node("", "", crossDesc[app])))), 0);
@@ -1386,7 +1386,7 @@ public class TestMain {
             // video surface) with the Like / Share / View
             // profile / Repost action menu. No clips_* IDs at
             // all — structure alone must flag it.
-            ShortFormDetector.Node previewState = node("",
+            ShortFormDetector.Node previewState = pad(node("",
                     "FrameLayout", "",
                     node("com.instagram.android:id/media_container",
                             "", "",
@@ -1399,10 +1399,13 @@ public class TestMain {
                     node("com.instagram.android:id/context_menu",
                             "", "",
                             node("", "", "view profile"),
-                            node("", "", "repost")));
-            eq("IG long-press preview playing state flagged",
-                    ShortFormDetector.scan(IG, previewState), 1);
-            eq("IG long-press preview flagged during watch",
+                            node("", "", "repost"))));
+            // Same signals in a full-screen window are feed
+            // playback and must NOT flag; in the separate small
+            // preview window they are the preview state.
+            eq("IG preview signals full-screen NOT flagged",
+                    ShortFormDetector.scan(IG, previewState), 0);
+            eq("IG preview state in small window flagged",
                     ShortFormDetector.scan(IG, previewState, true), 1);
             // Same menu over a PHOTO preview: no playing media,
             // stays allowed even during the watch.
@@ -1416,7 +1419,7 @@ public class TestMain {
                             "", "",
                             node("", "", "view profile"),
                             node("", "", "repost"))));
-            eq("IG long-press photo preview with menu NOT flagged",
+            eq("IG photo preview small window NOT flagged",
                     ShortFormDetector.scan(IG, photoMenu, true), 0);
             // Feed playback: video surface + audio, but no
             // preview/menu structure and no long-press watch.
@@ -1446,7 +1449,7 @@ public class TestMain {
                     node("com.instagram.android:id/context_menu",
                             "", "",
                             node("", "", "view profile"))));
-            eq("IG story preview playing NOT flagged",
+            eq("IG story preview small window NOT flagged",
                     ShortFormDetector.scan(IG, storyPlaying, true), 0);
             // Preview card alone during the watch (menu in a
             // separate window): audio + video surface flags.
@@ -1456,14 +1459,14 @@ public class TestMain {
                             "", "original audio"),
                     node("com.instagram.android:id/video_surface",
                             "android.view.SurfaceView", ""));
-            eq("IG preview card flagged during watch",
+            eq("IG preview card small window flagged",
                     ShortFormDetector.scan(IG, previewCard, true), 1);
-            eq("IG preview card alone without watch not flagged",
+            eq("IG preview card full-screen not flagged",
                     ShortFormDetector.scan(IG, previewCard), -1);
             // Screenshot state, unknown container IDs: menu
             // actions as descriptions + original-audio header,
-            // no video-surface class, story tray behind it in
-            // the same tree. Must flag during the watch.
+            // story tray behind it. In the small preview window
+            // it flags; the story tray does not suppress it.
             ShortFormDetector.Node shotState = pad(node("",
                     "FrameLayout", "",
                     node("com.instagram.android:id/story_tray",
@@ -1473,6 +1476,8 @@ public class TestMain {
                     node("com.instagram.android:id/media_container",
                             "", "",
                             node("", "", "original audio"),
+                            node("com.instagram.android:id/video_surface",
+                                    "android.view.SurfaceView", ""),
                             node("", "android.widget.ImageView",
                                     "mute")),
                     node("", "LinearLayout", "",
@@ -1480,7 +1485,7 @@ public class TestMain {
                             node("", "", "share"),
                             node("", "", "view profile"),
                             node("", "", "repost"))));
-            eq("IG screenshot preview state flagged in watch",
+            eq("IG screenshot preview small window flagged",
                     ShortFormDetector.scan(IG, shotState, true), 1);
             // Same menu over a photo (no audio): allowed.
             ShortFormDetector.Node shotPhoto = pad(node("",
@@ -1494,10 +1499,10 @@ public class TestMain {
                             node("", "", "share"),
                             node("", "", "view profile"),
                             node("", "", "repost"))));
-            eq("IG screenshot photo menu NOT flagged in watch",
+            eq("IG screenshot photo menu small window NOT flagged",
                     ShortFormDetector.scan(IG, shotPhoto, true), 0);
-            // Feed post with like/share + audio, no watch and
-            // no preview container: feed stays allowed.
+            // Feed post with like/share + audio and no preview
+            // surface: feed stays allowed.
             ShortFormDetector.Node feedPost = pad(node("",
                     "FrameLayout", "",
                     node("com.instagram.android:id/feed_container",
@@ -1506,6 +1511,104 @@ public class TestMain {
                     node("", "", "share")));
             eq("IG feed post like/share+audio NOT flagged",
                     ShortFormDetector.scan(IG, feedPost), 0);
+
+            // ---- v1.15 state-based preview: feed never flags.
+            // Scrolling the feed: several posts pooled in one
+            // full-screen tree — like/share/view profile/repost,
+            // mute, original audio, video surfaces, a context
+            // menu, a nested preview item, clips_* chrome and a
+            // "reel by" header. None of it is the preview surface
+            // or the viewer, so it must never flag, including
+            // right after a long-press (there is no watch state).
+            ShortFormDetector.Node feedScroll = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", "",
+                            node("com.instagram.android:id/feed_timeline",
+                                    "", "",
+                                    node("com.instagram.android:id/clips_action_bar",
+                                            "", ""),
+                                    node("com.instagram.android:id/clips_caption",
+                                            "", ""),
+                                    node("com.instagram.android:id/clips_profile",
+                                            "", ""),
+                                    node("", "", "reel by someone"),
+                                    node("com.instagram.android:id/video_surface",
+                                            "android.view.SurfaceView", ""),
+                                    node("com.instagram.android:id/mute_button",
+                                            "", "mute"),
+                                    node("com.instagram.android:id/audio_attribution",
+                                            "", "original audio"),
+                                    node("com.instagram.android:id/context_menu",
+                                            "", "",
+                                            node("", "", "like"),
+                                            node("", "", "share"),
+                                            node("", "", "view profile"),
+                                            node("", "", "repost")),
+                                    node("com.instagram.android:id/preview_container",
+                                            "", "",
+                                            node("com.instagram.android:id/clips_media",
+                                                    "", ""),
+                                            node("com.instagram.android:id/video_surface",
+                                                    "android.view.SurfaceView", ""),
+                                            node("com.instagram.android:id/mute_button",
+                                                    "", "mute"))))));
+            eq("v1.15 IG feed scrolling pooled signals NOT flagged",
+                    ShortFormDetector.scan(IG, feedScroll), 0);
+            eq("v1.15 IG feed scrolling repeat scan NOT flagged",
+                    ShortFormDetector.scan(IG, feedScroll), 0);
+            // Screenshot preview state pooled into a full-screen
+            // tree (no separate small window) does not flag.
+            eq("v1.15 IG screenshot signals full-screen NOT flagged",
+                    ShortFormDetector.scan(IG, shotState), 0);
+            // Preview consistency: the same small-window state
+            // flags on every scan, no timing involved.
+            eq("v1.15 IG preview small window flags again",
+                    ShortFormDetector.scan(IG, shotState, true), 1);
+            // Share sheet / menu-only small window: no playing
+            // media, never flags.
+            ShortFormDetector.Node shareSheet = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/context_menu",
+                            "", "",
+                            node("", "", "like"),
+                            node("", "", "share"),
+                            node("", "", "view profile"),
+                            node("", "", "repost"))));
+            eq("v1.15 IG menu-only small window NOT flagged",
+                    ShortFormDetector.scan(IG, shareSheet, true), 0);
+            // Story viewing is never blocked: story viewer with
+            // playing media, menu and clips chrome, both window
+            // sizes.
+            ShortFormDetector.Node storyViewing = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/reel_viewer_container",
+                            "", "",
+                            node("com.instagram.android:id/reel_viewer_media",
+                                    "", ""),
+                            node("com.instagram.android:id/video_surface",
+                                    "android.view.SurfaceView", ""),
+                            node("com.instagram.android:id/mute_button",
+                                    "", "mute"),
+                            node("com.instagram.android:id/clips_action_bar",
+                                    "", "")),
+                    node("com.instagram.android:id/context_menu",
+                            "", "",
+                            node("", "", "like"),
+                            node("", "", "share"))));
+            eq("v1.15 IG story viewing NOT flagged",
+                    ShortFormDetector.scan(IG, storyViewing), 0);
+            eq("v1.15 IG story viewing small window NOT flagged",
+                    ShortFormDetector.scan(IG, storyViewing, true), 0);
+            // Actual Reels viewer opened: still flags.
+            ShortFormDetector.Node viewerOpened = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/clips_viewer_view_pager",
+                            "", "",
+                            node("com.instagram.android:id/video_surface",
+                                    "android.view.SurfaceView", ""))));
+            eq("v1.15 IG Reels viewer opened flagged",
+                    ShortFormDetector.scan(IG, viewerOpened), 1);
         }
 
         // ---- v4.1 arbiter: fail toward gone

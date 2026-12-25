@@ -143,11 +143,6 @@ public class GateService extends AccessibilityService {
     private int pendingScanApp = -1;
     private long pendingScanAtMs = Long.MAX_VALUE;
     private final long[] lastScanAtMs = new long[Prefs.APP_COUNT];
-    // Long-press preview watch: after a long-press in Instagram
-    // the small preview window is expected for a few seconds, so
-    // scans use the preview-sensitive detector mode.
-    private final long[] previewWatchUntilMs =
-            new long[Prefs.APP_COUNT];
     private final Runnable scanRunnable = () -> {
         int app = pendingScanApp;
         pendingScanApp = -1;
@@ -374,17 +369,17 @@ public class GateService extends AccessibilityService {
             // navigation signal: foreground proof + urgent scan.
             onInteractionEvent(pkg, cls);
             if (type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
-                // Long-press opens the small preview window: it
-                // animates in after the event, so watch for it
-                // and re-scan as it settles. The detector flags
-                // a playing Reel preview; photo/post previews
-                // stay allowed.
+                // A long-press may open the small preview window,
+                // which animates in after the event. It is ONLY a
+                // scan trigger: the same state-based detector runs
+                // with the same evidence bar as every other scan,
+                // so a hold can never cause a block by itself and
+                // scrolling the feed afterwards cannot inherit a
+                // lowered threshold.
                 final int app = Prefs.appForPackage(pkg);
                 if (app == Prefs.APP_INSTAGRAM
                         && !shortFormAllowed(app,
                                 System.currentTimeMillis())) {
-                    previewWatchUntilMs[app] =
-                            System.currentTimeMillis() + 15_000;
                     for (long delay : new long[]{250, 600, 1_200,
                             2_500}) {
                         handler.postDelayed(() -> {
@@ -583,6 +578,9 @@ public class GateService extends AccessibilityService {
             // its grid carries.
             "profilefragment", "userprofile", "channelfragment",
             "channelactivity", "browsechannel",
+            // Preview/peek surfaces are decided by the state scan,
+            // never by a class-name hint.
+            "preview", "peek",
     };
 
     private boolean isShortFormClass(int app, String cls) {
@@ -600,6 +598,11 @@ public class GateService extends AccessibilityService {
      * scrolling inside Reels fires those constantly.
      */
     private void updateShortForm(int app, String cls, boolean windowState) {
+        // Interaction events carry view class names (a clips_* view
+        // tapped/scrolled in the feed is not the viewer): they
+        // never set or clear short-form presence. Only window
+        // surfaces do, and the structure scan is the arbiter.
+        if (!windowState) return;
         String c = cls.toLowerCase(Locale.US);
         if (windowState) {
             // Known non-short surfaces win first: a profile/channel
@@ -672,9 +675,9 @@ public class GateService extends AccessibilityService {
                 || overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_APP_BLOCK) return;
         // Scan EVERY application window of the guarded app, not
-        // just the active/focused one: the long-press preview is
-        // a separate small window over Search/Explore and may be
-        // neither active nor focused while its action menu is up,
+        // just the active/focused one: the Reel preview is a
+        // separate small window over Search/Explore/feed and may
+        // be neither active nor focused while its action menu is up,
         // and getRootInActiveWindow() can keep returning the grid
         // behind it — which is how Reel previews slipped past.
         // Other apps' windows are never inspected.
@@ -729,11 +732,30 @@ public class GateService extends AccessibilityService {
         if (roots.isEmpty()) return;
         try {
             lastScanAtMs[app] = System.currentTimeMillis();
-            boolean previewWatch = app == Prefs.APP_INSTAGRAM
-                    && lastScanAtMs[app] < previewWatchUntilMs[app]
-                    && !shortFormAllowed(app, lastScanAtMs[app]);
             int verdict = -1;
-            boolean inconclusive = false;
+            boolean smallInconclusive = false;
+            // Window geometry is part of the state: the preview
+            // surface is a separate window materially smaller
+            // than the screen; the feed/search/viewer window is
+            // full-screen. The detector applies preview rules
+            // only to small windows, so feed playback signals in
+            // the full-screen window can never combine into a
+            // false preview verdict.
+            android.util.DisplayMetrics dm =
+                    getResources().getDisplayMetrics();
+            long screenArea = (long) dm.widthPixels * dm.heightPixels;
+            java.util.Map<AccessibilityNodeInfo, Boolean> small =
+                    new java.util.IdentityHashMap<>();
+            for (AccessibilityNodeInfo root : roots) {
+                android.graphics.Rect r = new android.graphics.Rect();
+                try { root.getBoundsInScreen(r); }
+                catch (Exception ignored) {}
+                long area = (long) r.width() * r.height();
+                boolean isSmall = screenArea > 0 && area > 0
+                        && (area < screenArea * 0.85
+                                || r.height() < dm.heightPixels * 0.9);
+                small.put(root, isSmall);
+            }
             // Smallest window first: the preview window is
             // checked before the full grid behind it, and a
             // positive verdict stops the scan entirely.
@@ -751,19 +773,18 @@ public class GateService extends AccessibilityService {
                 return Long.compare(areaA, areaB);
             });
             for (AccessibilityNodeInfo root : roots) {
+                boolean isSmall = Boolean.TRUE.equals(small.get(root));
                 int v = ShortFormDetector.scan(app,
-                        snapshotTree(app, root), previewWatch);
+                        snapshotTree(app, root), isSmall);
                 if (v == 1) { verdict = 1; break; }
                 if (v == 0) verdict = 0;
-                else inconclusive = true;
+                else if (isSmall) smallInconclusive = true;
             }
-            // A small preview window can be inconclusive on its
-            // own while the grid behind it reads conclusively
-            // clean. During a preview watch that must not clear
-            // detection — keep scanning until the watch ends.
-            if (verdict == 0 && inconclusive && previewWatch) {
-                verdict = -1;
-            }
+            // A small window that could not be judged yet (still
+            // animating in) must not be cleared by the clean
+            // full-screen window behind it: keep prior belief and
+            // let the periodic scan re-check the settled state.
+            if (verdict == 0 && smallInconclusive) verdict = -1;
             if (verdict < 0) return; // inconclusive: keep prior belief
             boolean was = shortForm[app];
             shortForm[app] = verdict == 1;
@@ -1039,8 +1060,18 @@ public class GateService extends AccessibilityService {
         }
         lastTickWallMs = now;
         lastTickElapsedMs = elapsed;
-        // Guarded-app entry fallback, once a second.
-        if (tickCount % 2 == 0) guardedForegroundFallback(now);
+        // Guarded-app entry fallback: once a second while a
+        // guarded app is in front / an overlay is up / a session
+        // is running; every two seconds otherwise. Outside
+        // Instagram/YouTube nothing is scanned — this only reads
+        // which package is in front so entry/leave is never
+        // missed if an event is dropped.
+        boolean guardedActive = overlayRoot != null
+                || appForeground[0] || appForeground[1]
+                || prefs.sessionRunning(0) || prefs.sessionRunning(1);
+        if (tickCount % (guardedActive ? 2 : 4) == 0) {
+            guardedForegroundFallback(now);
+        }
 
         // Watchdog (every 500ms) + self-healing foreground flags: an
         // overlay must NEVER be visible while its app is not in
