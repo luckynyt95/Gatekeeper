@@ -1,0 +1,1 @@
+Search and Reels popups cover the full display behind visible system navigation keys. Continue to search reveals Instagram search while the Explore grid stays covered. Faster Search and Reels detection.

@@ -610,8 +610,8 @@ public class TestMain {
                     OverlaySafety.watchdogDecision(true, true, t0 + 110 * SEC,
                             shown, t0 + 50 * SEC, shown),
                     OverlaySafety.DISMISS_STALE);
-            eq("watchdog cadence 500ms",
-                    OverlaySafety.WATCHDOG_INTERVAL_MS, 500);
+            eq("watchdog cadence 250ms",
+                    OverlaySafety.WATCHDOG_INTERVAL_MS, 250);
             eq("escape long-press 2s",
                     OverlaySafety.ESCAPE_LONG_PRESS_MS, 2_000);
 
@@ -2032,6 +2032,32 @@ public class TestMain {
                     Math.abs(coverResult.searchBarBottomFrac - 0.09f) < 0.001f);
             check("v1.20 cover above bottom nav",
                     Math.abs(coverResult.navTopFrac - 0.93f) < 0.001f);
+            check("v1.21 search surface exposed",
+                    coverResult.searchSurface && !coverResult.searchResults
+                            && !coverResult.searchFocused);
+            int[] full = OverlaySafety.fullScreenBounds(720, 1604);
+            check("v1.21 popup whole display incl nav area",
+                    full[0] == 0 && full[1] == 0 && full[2] == 720
+                            && full[3] == 1604);
+            int[] searchFull = OverlaySafety.searchCoverBounds(
+                    720, 1604, 0.09f, false);
+            check("v1.21 search popup full before continue",
+                    searchFull[1] == 0 && searchFull[3] == 1604);
+            int[] searchOpen = OverlaySafety.searchCoverBounds(
+                    720, 1604, 0.09f, true);
+            check("v1.21 continue reveals bar, grid to bottom edge",
+                    searchOpen[1] == 144
+                            && searchOpen[1] + searchOpen[3] == 1604);
+            eq("v1.21 overlay type with permission",
+                    OverlaySafety.overlayWindowType(true), 2038);
+            eq("v1.21 overlay type fallback",
+                    OverlaySafety.overlayWindowType(false), 2032);
+            eq("v1.21 urgent scan immediate",
+                    OverlaySafety.scanDelayMs(0, 50, 1_000), 0);
+            eq("v1.21 urgent scan bounded interval",
+                    OverlaySafety.scanDelayMs(0, 50, 20), 30);
+            eq("v1.21 content scan fast",
+                    OverlaySafety.scanDelayMs(30, 80, 1_000), 30);
             coverBar.focused = true;
             check("v1.20 typing uncovers search",
                     !ShortFormDetector.scanResult(IG, coverGrid, false)

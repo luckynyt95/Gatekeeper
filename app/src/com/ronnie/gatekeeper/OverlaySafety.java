@@ -17,7 +17,7 @@ final class OverlaySafety {
     private OverlaySafety() {}
 
     /** Watchdog cadence while the service is alive. */
-    static final long WATCHDOG_INTERVAL_MS = 500;
+    static final long WATCHDOG_INTERVAL_MS = 250;
 
     /**
      * If the overlay has been up this long with no interaction and no
@@ -167,6 +167,46 @@ final class OverlaySafety {
         }
         return new int[]{Math.max(boundsW, realW),
                 Math.max(boundsH, realH)};
+    }
+
+    /** Whole real display, including behind system bars. */
+    static int[] fullScreenBounds(int screenW, int screenH) {
+        return new int[]{0, 0, Math.max(1, screenW),
+                Math.max(1, screenH)};
+    }
+
+    /**
+     * Search popup bounds: full screen until Continue to search;
+     * then only below the search bar, but always to the bottom
+     * edge so no Explore grid can peek under navigation keys.
+     */
+    static int[] searchCoverBounds(int screenW, int screenH,
+                                   float searchBarBottomFrac,
+                                   boolean continueSearch) {
+        int w = Math.max(1, screenW), h = Math.max(1, screenH);
+        if (!continueSearch) return fullScreenBounds(w, h);
+        float frac = searchBarBottomFrac > 0
+                ? searchBarBottomFrac : 0.14f;
+        frac = Math.max(0.06f, Math.min(0.30f, frac));
+        int top = Math.round(h * frac);
+        top = Math.max(1, Math.min(top, h - 1));
+        return new int[]{0, top, w, h - top};
+    }
+
+    static final int WINDOW_ACCESSIBILITY_OVERLAY = 2032;
+    static final int WINDOW_APPLICATION_OVERLAY = 2038;
+
+    /** Display-over-apps when granted; accessibility fallback. */
+    static int overlayWindowType(boolean canDrawOverlays) {
+        return canDrawOverlays ? WINDOW_APPLICATION_OVERLAY
+                : WINDOW_ACCESSIBILITY_OVERLAY;
+    }
+
+    /** Immediate event scan, bounded only by a short interval. */
+    static long scanDelayMs(long debounceMs, long minIntervalMs,
+                            long sinceLastMs) {
+        return Math.max(debounceMs,
+                minIntervalMs - Math.max(0, sinceLastMs));
     }
 
     private static int clamp(int v, int lo, int hi) {

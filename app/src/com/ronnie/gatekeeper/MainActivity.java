@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     private TextView wizardSettingsStatus;
     private TextView wizardNotifButton;
     private TextView wizardBatteryButton;
+    private TextView wizardOverlayButton;
     private final TextView[] appStatus = new TextView[Prefs.APP_COUNT];
     private final TextView[] todayTime = new TextView[Prefs.APP_COUNT];
     private final TextView[] scrollWeekLine = new TextView[Prefs.APP_COUNT];
@@ -110,6 +111,7 @@ public class MainActivity extends Activity {
         wizardSettingsStatus = null;
         wizardNotifButton = null;
         wizardBatteryButton = null;
+        wizardOverlayButton = null;
         setContentView(buildUi());
         refresh();
     }
@@ -127,6 +129,7 @@ public class MainActivity extends Activity {
         wizardSettingsStatus = null;
         wizardNotifButton = null;
         wizardBatteryButton = null;
+        wizardOverlayButton = null;
         setContentView(privacyView());
     }
 
@@ -243,6 +246,16 @@ public class MainActivity extends Activity {
             Ui.springy(wizardBatteryButton,
                     v -> requestBatteryExemption());
             c.addView(wizardBatteryButton, topMargin(12));
+            wizardOverlayButton = bigButton(
+                    "Allow display over other apps");
+            Ui.springy(wizardOverlayButton,
+                    v -> requestDisplayOverApps());
+            c.addView(wizardOverlayButton, topMargin(12));
+            c.addView(bodyText(
+                    "Display over other apps lets the gate and "
+                            + "block screens cover the full display "
+                            + "while system navigation keys stay "
+                            + "visible and working."));
             wizardSettingsStatus = Ui.text(this, "", 15,
                     Ui.MUTED, false);
             wizardSettingsStatus.setLineSpacing(0, 1.35f);
@@ -343,11 +356,13 @@ public class MainActivity extends Activity {
                         + "stored only on this phone. The weekly "
                         + "report card is made on the phone and "
                         + "shared only if you tap Share.\n\n"
-                        + "• Only two permissions: unrestricted "
-                        + "battery, so the phone is less likely "
-                        + "to close Gatekeeper when the screen "
-                        + "locks, and notifications, which are "
-                        + "never permanent. No "
+                        + "• Permissions: unrestricted battery, "
+                        + "so the phone is less likely to close "
+                        + "Gatekeeper when the screen locks; "
+                        + "notifications, which are never "
+                        + "permanent; and display over other "
+                        + "apps, so gate and block screens cover "
+                        + "the full display. No "
                         + "internet, no contacts, no location, no "
                         + "storage. To turn Gatekeeper "
                         + "off, switch it off in Settings → "
@@ -816,6 +831,11 @@ public class MainActivity extends Activity {
                             ? "Open battery settings"
                             : "Allow unrestricted battery");
         }
+        if (wizardOverlayButton != null) {
+            wizardOverlayButton.setText(displayOverAppsAllowed()
+                    ? "Display over other apps allowed \u2713"
+                    : "Allow display over other apps");
+        }
         if (wizardSettingsStatus != null) {
             wizardSettingsStatus.setText(
                     "Notifications: "
@@ -825,7 +845,10 @@ public class MainActivity extends Activity {
                             + (batteryUnrestricted()
                                     ? "unrestricted"
                                     : "restricted — complete the "
-                                            + "steps above"));
+                                            + "steps above")
+                            + "\nDisplay over other apps: "
+                            + (displayOverAppsAllowed()
+                                    ? "allowed" : "not allowed"));
         }
     }
 
@@ -910,6 +933,33 @@ public class MainActivity extends Activity {
                     Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
         } catch (Exception e) {
             openAppInfoSettings();
+        }
+    }
+
+    private boolean displayOverAppsAllowed() {
+        try { return Settings.canDrawOverlays(this); }
+        catch (Exception e) { return false; }
+    }
+
+    private void requestDisplayOverApps() {
+        if (displayOverAppsAllowed()) {
+            Toast.makeText(this,
+                    "Display over other apps already allowed",
+                    Toast.LENGTH_SHORT).show();
+            refreshSettingsButtons();
+            return;
+        }
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+            } catch (Exception ignored) {
+                openAppInfoSettings();
+            }
         }
     }
 

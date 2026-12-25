@@ -60,18 +60,18 @@ open either app, one question: **"What are you here for?"**
 
 ## Privacy
 
-Fully offline, **no internet permission**. Only two permissions: unrestricted battery so phones are less likely to silently kill the gate on screen lock, and notifications (never forced, no permanent notification).
+Fully offline, **no internet permission**. Permissions: unrestricted battery so phones are less likely to silently kill the gate on screen lock, notifications (never forced, no permanent notification), and display over other apps for full-screen gate/block popups.
 Gatekeeper checks screen structure inside Instagram/YouTube only
 to spot Reels/Shorts; it never reads messages or content, stores
 nothing about them, and sends nothing anywhere.
 
 ## Safety
 
-Gate and block overlays fill the whole screen exactly up to
-the status and navigation bar edges — like a normal app — so
-nav keys stay visible and system back/home/recents always
-work natively. No display-over-other-apps permission is
-needed or requested. It vanishes the moment
+Gate and block overlays cover the whole display, including
+behind the status and navigation bars. System nav keys stay
+visible over the cover and back/home/recents work natively.
+Display-over-other-apps is requested in setup, with the
+accessibility overlay as fallback. It vanishes the moment
 anything else comes to the front, a watchdog dismisses it if
 foreground is ever unconfirmed. Android 8 (API 26) and up.
 

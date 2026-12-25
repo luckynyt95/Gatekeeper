@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.util.DisplayMetrics;
@@ -154,6 +155,10 @@ public class GateService extends AccessibilityService {
     // structure scan: cover the grid below the search bar in
     // non-scrolling sessions; typing and results stay usable.
     private boolean searchGridActive;
+    private boolean searchSurfaceActive;
+    private boolean searchContinueActive;
+    private TextView searchContinueButton;
+    private TextView searchBodyText;
     private float searchBarBottomFrac = -1;
     private float searchNavTopFrac = -1;
     private float overlayTopFrac;    // 0 = full height
@@ -220,7 +225,9 @@ public class GateService extends AccessibilityService {
                         | AccessibilityEvent.TYPE_VIEW_CLICKED
                         | AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
                         | AccessibilityEvent.TYPE_VIEW_SCROLLED
-                        | AccessibilityEvent.TYPE_VIEW_SELECTED;
+                        | AccessibilityEvent.TYPE_VIEW_SELECTED
+                        | AccessibilityEvent.TYPE_VIEW_FOCUSED
+                        | AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED;
                 info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
                 info.notificationTimeout = 0;
                 setServiceInfo(info);
@@ -394,7 +401,9 @@ public class GateService extends AccessibilityService {
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED
                 || type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
                 || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
-                || type == AccessibilityEvent.TYPE_VIEW_SELECTED) {
+                || type == AccessibilityEvent.TYPE_VIEW_SELECTED
+                || type == AccessibilityEvent.TYPE_VIEW_FOCUSED
+                || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             // Tab selection (Reels/Shorts tab tapped) is a strong
             // navigation signal: foreground proof + urgent scan.
             onInteractionEvent(pkg, cls);
@@ -410,8 +419,7 @@ public class GateService extends AccessibilityService {
                 if (app == Prefs.APP_INSTAGRAM
                         && !shortFormAllowed(app,
                                 System.currentTimeMillis())) {
-                    for (long delay : new long[]{250, 600, 1_200,
-                            2_500}) {
+                    for (long delay : new long[]{80, 250, 600, 1_200}) {
                         handler.postDelayed(() -> {
                             lastScanAtMs[app] = 0;
                             scheduleShortFormScanUrgent(app);
@@ -672,12 +680,12 @@ public class GateService extends AccessibilityService {
      * deadline always stands.
      */
     private void scheduleShortFormScan(int app) {
-        scheduleShortFormScan(app, 200, 350);
+        scheduleShortFormScan(app, 30, 80);
     }
 
     /** Fast re-check after taps / gate START / tab selection. */
     private void scheduleShortFormScanUrgent(int app) {
-        scheduleShortFormScan(app, 60, 120);
+        scheduleShortFormScan(app, 0, 50);
     }
 
     private void scheduleShortFormScan(int app, long debounceMs,
@@ -692,7 +700,8 @@ public class GateService extends AccessibilityService {
         }
         long now = System.currentTimeMillis();
         long sinceLast = now - lastScanAtMs[app];
-        long delay = Math.max(debounceMs, minIntervalMs - sinceLast);
+        long delay = OverlaySafety.scanDelayMs(debounceMs,
+                minIntervalMs, sinceLast);
         long at = now + delay;
         if (pendingScanApp == app && pendingScanAtMs <= at) {
             return; // earlier scan already queued; do not starve it
@@ -815,12 +824,14 @@ public class GateService extends AccessibilityService {
                 return Long.compare(areaA, areaB);
             });
             boolean gridSeen = false;
+            boolean surfaceSeen = false;
             float barBottom = -1, navTop = -1;
             for (AccessibilityNodeInfo root : roots) {
                 boolean isSmall = Boolean.TRUE.equals(small.get(root));
                 ShortFormDetector.Node tree = snapshotTree(app, root);
                 ShortFormDetector.Result r =
                         ShortFormDetector.scanResult(app, tree, isSmall);
+                if (r.searchSurface) surfaceSeen = true;
                 if (r.searchGrid) {
                     gridSeen = true;
                     if (r.searchBarBottomFrac > barBottom) {
@@ -841,6 +852,8 @@ public class GateService extends AccessibilityService {
                         || Math.abs(barBottom - searchBarBottomFrac) > 0.01f
                         || Math.abs(navTop - searchNavTopFrac) > 0.01f;
                 searchGridActive = gridSeen;
+                searchSurfaceActive = surfaceSeen;
+                if (!surfaceSeen) searchContinueActive = false;
                 if (gridSeen) {
                     searchBarBottomFrac = barBottom;
                     searchNavTopFrac = navTop;
@@ -848,6 +861,8 @@ public class GateService extends AccessibilityService {
                 if (changed) ensureOverlay(app);
             } else if (verdict == 1) {
                 searchGridActive = false;
+                searchSurfaceActive = false;
+                searchContinueActive = false;
             }
             // A small window that could not be judged yet (still
             // animating in) must not be cleared by the clean
@@ -1176,7 +1191,11 @@ public class GateService extends AccessibilityService {
     private void onLeaveApp(int app) {
         appForeground[app] = false;
         shortForm[app] = false;
-        if (app == Prefs.APP_INSTAGRAM) searchGridActive = false;
+        if (app == Prefs.APP_INSTAGRAM) {
+            searchGridActive = false;
+            searchSurfaceActive = false;
+            searchContinueActive = false;
+        }
         // Leaving pauses any session clock (remaining remembered).
         // It imposes the block only if picked time already ran out.
         prefs.pauseSession(app, System.currentTimeMillis());
@@ -1294,10 +1313,10 @@ public class GateService extends AccessibilityService {
         // and no gate/popup covers it: entering Reels/Shorts by
         // autoplay/swipe may fire no click/scroll. Faster when
         // Reels/Shorts are not allowed.
-        long scanEveryMs = 2_000;
+        long scanEveryMs = 1_200;
         for (int app = 0; app < Prefs.APP_COUNT; app++) {
             if (appForeground[app] && !shortFormAllowed(app, now)) {
-                scanEveryMs = 900;
+                scanEveryMs = 350;
                 break;
             }
         }
@@ -1757,30 +1776,41 @@ public class GateService extends AccessibilityService {
             screenW = dm.widthPixels;
             screenH = dm.heightPixels;
         }
-        int[] b = OverlaySafety.computeBounds(screenW, screenH,
-                insetL, insetT, insetR, insetB);
-        if (overlayTopFrac > 0f || overlayBottomFrac < 1f) {
-            int top = Math.round(screenH * overlayTopFrac);
-            int bottom = Math.round(screenH * overlayBottomFrac);
-            top = Math.max(b[1], Math.min(top, b[1] + b[3] - 1));
-            bottom = Math.max(top + 1,
-                    Math.min(bottom, b[1] + b[3]));
-            b = new int[]{b[0], top, b[2], bottom - top};
-        }
+        // Whole real display, including behind status/navigation
+        // bars. System bars remain above this window, transparent
+        // over the cover, with native keys. Search Continue mode
+        // starts below Instagram's search bar and still reaches
+        // the physical bottom edge.
+        int[] b = overlayKind == OVERLAY_SEARCH
+                ? OverlaySafety.searchCoverBounds(screenW, screenH,
+                        overlayTopFrac, searchContinueActive)
+                : OverlaySafety.fullScreenBounds(screenW, screenH);
+        boolean canDraw = false;
+        try { canDraw = Settings.canDrawOverlays(this); }
+        catch (Exception ignored) {}
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
                 b[2], b[3],
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                OverlaySafety.overlayWindowType(canDraw),
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
+        p.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if (Build.VERSION.SDK_INT >= 28) {
+            p.layoutInDisplayCutoutMode = WindowManager
+                    .LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         p.gravity = Gravity.TOP | Gravity.START;
         p.x = b[0];
         p.y = b[1];
         lastParamsSig = screenW + "x" + screenH + ":"
                 + b[0] + "," + b[1] + "," + b[2] + "," + b[3]
-                + ":" + overlayTopFrac + "-" + overlayBottomFrac;
+                + ":" + overlayTopFrac + "-" + overlayBottomFrac
+                + ":" + searchContinueActive + ":" + p.type;
         return p;
     }
 
@@ -1796,7 +1826,7 @@ public class GateService extends AccessibilityService {
         if (overlayRoot == null || wm == null) return;
         if (overlayKind == OVERLAY_SEARCH) {
             overlayTopFrac = searchCoverTopFrac();
-            overlayBottomFrac = searchCoverBottomFrac();
+            overlayBottomFrac = 1f;
         }
         String before = lastParamsSig;
         WindowManager.LayoutParams p = overlayParams();
@@ -1836,7 +1866,16 @@ public class GateService extends AccessibilityService {
         lastInteractionAtMs = overlayShownAtMs;
         try {
             wm.addView(root, overlayParams());
-        } catch (Exception e) {
+        } catch (Exception first) {
+            boolean added = false;
+            try {
+                WindowManager.LayoutParams fallback = overlayParams();
+                fallback.type = WindowManager.LayoutParams
+                        .TYPE_ACCESSIBILITY_OVERLAY;
+                wm.addView(root, fallback);
+                added = true;
+            } catch (Exception ignored) {}
+            if (!added) {
             // Never leave phantom overlay state behind: a failed
             // addView must not block future gates or fake a trap.
             overlayRoot = null;
@@ -1848,6 +1887,7 @@ public class GateService extends AccessibilityService {
             gateScrollSub = null;
             gateRefresh = null;
                 return;
+            }
         }
         // Fast fade only: content is readable immediately and
         // nothing staggers in behind the user's tap.
@@ -1874,6 +1914,8 @@ public class GateService extends AccessibilityService {
         blockBody = null;
         gateScrollSub = null;
         gateRefresh = null;
+        searchContinueButton = null;
+        searchBodyText = null;
     }
 
     private TextView bigButton(String label, Ui.Theme theme) {
@@ -2276,20 +2318,14 @@ public class GateService extends AccessibilityService {
     }
 
     private float searchCoverBottomFrac() {
-        float bottom = searchNavTopFrac > 0
-                ? searchNavTopFrac : 0.93f;
-        return Math.max(searchCoverTopFrac() + 0.30f,
-                Math.min(0.97f, bottom));
+        return 1f; // physical bottom edge, behind nav keys
     }
 
     /**
-     * Search/Explore cover for non-scrolling Instagram sessions.
-     * Covers the grid only: the search bar above and Instagram's
-     * bottom navigation below stay usable, system navigation is
-     * never covered, and BACK / Go back leave the surface.
-     * Typing or opening search results removes the cover (see
-     * ShortFormDetector.Result); choosing Just scrolling removes
-     * it for the session.
+     * Search/Explore popup for non-scrolling Instagram sessions.
+     * Full screen first. Continue to search reveals Instagram's
+     * search bar/results while the Explore grid below stays
+     * covered to the bottom edge. Reels popup has no such button.
      */
     private void showSearchCover(final int app) {
         final Ui.Theme theme = Ui.themeFor(app);
@@ -2305,9 +2341,11 @@ public class GateService extends AccessibilityService {
                 LinearLayout.LayoutParams.WRAP_CONTENT),
                 0, Ui.dp(this, 14), 0, 0));
 
-        TextView body = Ui.text(this,
-                "Search above to find people and profiles.\n"
-                        + "Reels open only when you pick scrolling.",
+        TextView body = Ui.text(this, searchContinueActive
+                ? "Search above to find people and profiles.\n"
+                        + "Reels open only when you pick scrolling."
+                : "The Explore grid stays covered.\n"
+                        + "Continue to search for people and profiles.",
                 17, Color.argb(235, 255, 255, 255), false);
         Ui.center(body);
         body.setLineSpacing(0, 1.35f);
@@ -2316,22 +2354,130 @@ public class GateService extends AccessibilityService {
                 LinearLayout.LayoutParams.WRAP_CONTENT),
                 0, Ui.dp(this, 14), 0, 0));
 
-        TextView backBtn = bigButton("Go back", theme);
-        Ui.springy(backBtn, v -> goBackFromReels());
-        col.addView(backBtn, Ui.margins(Ui.lp(
+        TextView continueBtn = bigButton("Continue to search", theme);
+        continueBtn.setVisibility(searchContinueActive
+                ? View.GONE : View.VISIBLE);
+        Ui.springy(continueBtn, v -> continueToSearch(app));
+        col.addView(continueBtn, Ui.margins(Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT),
                 0, Ui.dp(this, 24), 0, 0));
 
+        TextView backBtn = Ui.text(this, "Go back", 17,
+                Color.argb(235, 255, 255, 255), true);
+        Ui.center(backBtn);
+        backBtn.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 6));
+        Ui.springy(backBtn, v -> goBackFromReels());
+        col.addView(backBtn);
+
         TextView homeBtn = Ui.text(this, "Go home", 16,
                 Color.argb(220, 255, 255, 255), true);
         Ui.center(homeBtn);
-        homeBtn.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 6));
+        homeBtn.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         Ui.springy(homeBtn, v -> goHome());
         col.addView(homeBtn);
 
         showOverlay(root, app, OVERLAY_SEARCH,
-                searchCoverTopFrac(), searchCoverBottomFrac());
+                searchCoverTopFrac(), 1f);
+        if (overlayKind == OVERLAY_SEARCH && overlayApp == app) {
+            searchContinueButton = continueBtn;
+            searchBodyText = body;
+        }
+    }
+
+    private void continueToSearch(final int app) {
+        searchContinueActive = true;
+        if (searchContinueButton != null) {
+            searchContinueButton.setVisibility(View.GONE);
+        }
+        if (searchBodyText != null) {
+            searchBodyText.setText(
+                    "Search above to find people and profiles.\n"
+                            + "Reels open only when you pick scrolling.");
+        }
+        refreshOverlayParamsIfChanged();
+        handler.postDelayed(() -> {
+            focusInstagramSearch();
+            lastScanAtMs[app] = 0;
+            scheduleShortFormScanUrgent(app);
+        }, 80);
+    }
+
+    /** Tap/focus Instagram's own search field; reads no text. */
+    private void focusInstagramSearch() {
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    AccessibilityNodeInfo root = null;
+                    try { root = w.getRoot(); } catch (Exception ignored) {}
+                    boolean keep = false;
+                    if (root != null) {
+                        try {
+                            CharSequence pkg = root.getPackageName();
+                            keep = pkg != null && Prefs.APP_PACKAGES[
+                                    Prefs.APP_INSTAGRAM].equals(pkg.toString())
+                                    && w.getType() == AccessibilityWindowInfo
+                                            .TYPE_APPLICATION;
+                        } catch (Exception ignored) {}
+                    }
+                    if (keep) roots.add(root);
+                    else if (root != null) {
+                        try { root.recycle(); } catch (Exception ignored) {}
+                    }
+                    try { w.recycle(); } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+        for (AccessibilityNodeInfo root : roots) {
+            ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+            queue.add(root);
+            int visited = 0;
+            boolean done = false;
+            while (!queue.isEmpty() && visited < ShortFormDetector.MAX_NODES) {
+                AccessibilityNodeInfo node = queue.removeFirst();
+                visited++;
+                try {
+                    String id = node.getViewIdResourceName();
+                    id = id == null ? "" : id.toLowerCase(Locale.US);
+                    CharSequence clsCs = node.getClassName();
+                    String cls = clsCs == null ? ""
+                            : clsCs.toString().toLowerCase(Locale.US);
+                    CharSequence descCs = node.getContentDescription();
+                    String desc = descCs == null ? ""
+                            : descCs.toString().toLowerCase(Locale.US);
+                    boolean searchInput = node.isVisibleToUser()
+                            && (id.contains("action_bar_search")
+                                    || id.contains("search_edit")
+                                    || id.contains("search_input")
+                                    || id.contains("search_bar")
+                                    || (cls.contains("edittext")
+                                            && desc.contains("search")));
+                    if (searchInput && !done) {
+                        done = node.performAction(
+                                AccessibilityNodeInfo.ACTION_CLICK);
+                        node.performAction(
+                                AccessibilityNodeInfo.ACTION_FOCUS);
+                    }
+                    for (int i = 0; i < node.getChildCount(); i++) {
+                        AccessibilityNodeInfo child = node.getChild(i);
+                        if (child != null) queue.add(child);
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (node != root) {
+                        try { node.recycle(); } catch (Exception ignored) {}
+                    }
+                }
+            }
+            while (!queue.isEmpty()) {
+                try { queue.removeFirst().recycle(); }
+                catch (Exception ignored) {}
+            }
+            try { root.recycle(); } catch (Exception ignored) {}
+            if (done) break;
+        }
     }
 
     private void showReelsBlock(final int app) {
@@ -2388,6 +2534,11 @@ public class GateService extends AccessibilityService {
      */
     private void goBackFromReels() {
         final int app = overlayApp;
+        if (overlayKind == OVERLAY_SEARCH) {
+            searchContinueActive = false;
+            searchGridActive = false;
+            searchSurfaceActive = false;
+        }
         if (app >= 0) suppressReelsUntilMs[app] =
                 System.currentTimeMillis() + 2_500;
         dismissOverlay();

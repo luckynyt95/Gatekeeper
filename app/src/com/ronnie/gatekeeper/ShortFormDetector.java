@@ -92,12 +92,25 @@ final class ShortFormDetector {
     static final class Result {
         final int verdict;        // 1 inside, 0 not, -1 unknown
         final boolean searchGrid; // Explore grid: cover it
+        final boolean searchSurface;
+        final boolean searchResults;
+        final boolean searchFocused;
         final float searchBarBottomFrac; // -1 unknown
         final float navTopFrac;          // -1 unknown
         Result(int verdict, boolean searchGrid,
                float searchBarBottomFrac, float navTopFrac) {
+            this(verdict, searchGrid, false, false, false,
+                    searchBarBottomFrac, navTopFrac);
+        }
+        Result(int verdict, boolean searchGrid,
+               boolean searchSurface, boolean searchResults,
+               boolean searchFocused, float searchBarBottomFrac,
+               float navTopFrac) {
             this.verdict = verdict;
             this.searchGrid = searchGrid;
+            this.searchSurface = searchSurface;
+            this.searchResults = searchResults;
+            this.searchFocused = searchFocused;
             this.searchBarBottomFrac = searchBarBottomFrac;
             this.navTopFrac = navTopFrac;
         }
@@ -778,7 +791,8 @@ final class ShortFormDetector {
         // short-form verdict always wins over the cover.
         boolean grid = verdict == 0 && searchSurface
                 && !searchResults && !searchFocused;
-        return new Result(verdict, grid,
+        return new Result(verdict, grid, searchSurface,
+                searchResults, searchFocused,
                 searchBarBottomFrac, navTopFrac);
     }
 }
