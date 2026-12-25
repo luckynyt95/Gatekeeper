@@ -627,7 +627,12 @@ public class GateService extends AccessibilityService {
             }
         }
         if (isShortFormClass(app, cls)) {
-            shortForm[app] = true;
+            // A class-name hint alone never sets short-form
+            // belief: stale fragment classes fire during tab
+            // transitions (Search included) and popped the
+            // blocker before any scan. The structure scan is
+            // the arbiter; the hint only makes it run now.
+            scheduleShortFormScanUrgent(app);
         }
     }
 
@@ -863,9 +868,12 @@ public class GateService extends AccessibilityService {
         ArrayDeque<Object[]> stack = new ArrayDeque<>();
         stack.add(new Object[]{root, rootNode, 0});
         int visited = 0;
-        boolean strongFound = ShortFormDetector.isStrongMarker(
-                app, rootNode.viewId, rootNode.className);
-        while (!stack.isEmpty() && !strongFound
+        // No early exit on a strong marker: Search/story/nav
+        // evidence elsewhere in the tree decides whether that
+        // marker is a stale fragment or the real viewer.
+        // Stopping at the first clips_* node is how Search
+        // popped the blocker. The node budget bounds the cost.
+        while (!stack.isEmpty()
                 && visited < ShortFormDetector.MAX_NODES) {
             Object[] frame = stack.poll();
             AccessibilityNodeInfo info = (AccessibilityNodeInfo) frame[0];
@@ -888,12 +896,6 @@ public class GateService extends AccessibilityService {
                 if (child == null) continue;
                 ShortFormDetector.Node childNode =
                         snapshotNode(child, depth + 1);
-                if (childNode.visible
-                        && ShortFormDetector.isStrongMarker(app,
-                                childNode.viewId,
-                                childNode.className)) {
-                    strongFound = true;
-                }
                 node.add(childNode);
                 stack.add(new Object[]{child, childNode, depth + 1});
             }
@@ -932,7 +934,11 @@ public class GateService extends AccessibilityService {
         // asked. Layout containers never carry one.
         String clsLow = cls.toLowerCase(Locale.US);
         String idLow = id.toLowerCase(Locale.US);
-        boolean descWorth = clsLow.contains("text")
+        boolean clickable = false;
+        try { clickable = info.isClickable(); }
+        catch (Exception ignored) {}
+        boolean descWorth = clickable
+                || clsLow.contains("text")
                 || clsLow.contains("image")
                 || clsLow.contains("button")
                 || clsLow.contains("edit")
@@ -976,7 +982,7 @@ public class GateService extends AccessibilityService {
         // Bounds fractions only for plausible playing surfaces:
         // the preview card is inset, feed video is full-bleed.
         String clsLow2 = cls.toLowerCase(Locale.US);
-        if (depth <= 5
+        if (depth <= 7
                 || clsLow2.contains("surfaceview")
                 || clsLow2.contains("textureview")
                 || clsLow2.contains("videoview")

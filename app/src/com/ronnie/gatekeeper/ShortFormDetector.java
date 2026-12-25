@@ -318,13 +318,20 @@ final class ShortFormDetector {
         final boolean excluded;
         final boolean preview; // inside a preview/peek container
         final boolean browse;  // inside a feed/grid/profile ancestor
+        final boolean ancestorVisible;
         Frame(Node node, int depth, boolean excluded,
               boolean preview, boolean browse) {
+            this(node, depth, excluded, preview, browse, true);
+        }
+        Frame(Node node, int depth, boolean excluded,
+              boolean preview, boolean browse,
+              boolean ancestorVisible) {
             this.node = node;
             this.depth = depth;
             this.excluded = excluded;
             this.preview = preview;
             this.browse = browse;
+            this.ancestorVisible = ancestorVisible;
         }
     }
 
@@ -430,7 +437,15 @@ final class ShortFormDetector {
                 }
             }
 
-            if (f.node.visible) {
+            // Effective visibility: Instagram keeps stale tab
+            // fragments alive whose children still report
+            // isVisibleToUser under a hidden ancestor (proven by
+            // diagnostic captures). Those are not on screen and
+            // must never flag Search/feed, nor suppress a real
+            // preview. Small-window playing signals above keep
+            // their exception: that window itself is the surface.
+            boolean effVisible = f.node.visible && f.ancestorVisible;
+            if (effVisible) {
                 visibleVisited++;
                 if (containsAny(id, PROFILE_ID[app])
                         || containsAny(cls, PROFILE_CLASS[app])) {
@@ -451,12 +466,26 @@ final class ShortFormDetector {
                 if (containsAny(id, NAV_CONTAINER_ID)) {
                     navContainer = true;
                 }
+                // Bottom-nav tab IDs are present on feed/search/
+                // profile and covered/absent under a preview card.
+                if (id.equals("feed_tab") || id.equals("clips_tab")
+                        || id.equals("search_tab")
+                        || id.equals("profile_tab")
+                        || id.equals("direct_tab")) {
+                    navTabs.add(id);
+                }
                 for (String t : NAV_TAB_DESC) {
                     if (desc.equals(t)) navTabs.add(t);
                 }
+                if (desc.equals("search and explore")) {
+                    navTabs.add("search");
+                }
                 if (app == Prefs.APP_INSTAGRAM) {
                     for (String m : MENU_ACTION) {
-                        if (desc.equals(m)) menuActions.add(m);
+                        if (desc.equals(m)
+                                || desc.equals(m + " button")) {
+                            menuActions.add(m);
+                        }
                         // Action-bar icons may carry the signal in
                         // their view ID instead of a description.
                         if (!m.contains(" ") && id.contains(m)
@@ -489,7 +518,21 @@ final class ShortFormDetector {
                     // the two when geometry alone cannot.
                     float w = f.node.wFrac, h = f.node.hFrac;
                     float top = f.node.topFrac;
-                    if (videoNode && w >= 0.60f && w <= 1.0f
+                    // Compose-rendered preview surfaces can be a
+                    // generic View with no ID/class signal. A
+                    // large inset non-image surface is a card
+                    // candidate; the menu+audio+no-nav combo
+                    // below still decides, so a photo card (image
+                    // surface, no audio) never flags.
+                    boolean genericCardSurface = !videoNode
+                            && !cls.endsWith("imageview")
+                            && !cls.endsWith("textview")
+                            && !cls.endsWith("button")
+                            && !id.contains("image")
+                            && !id.contains("photo")
+                            && w >= 0.60f && h >= 0.40f;
+                    if ((videoNode || genericCardSurface)
+                            && w >= 0.60f && w <= 1.0f
                             && h >= 0.40f && h <= 0.92f
                             && top >= 0.015f && top <= 0.18f
                             && top + h <= 0.99f
@@ -560,7 +603,8 @@ final class ShortFormDetector {
                 for (int i = f.node.children.size() - 1; i >= 0; i--) {
                     stack.push(new Frame(f.node.children.get(i),
                             f.depth + 1, excluded, previewHere,
-                            browseAncestor));
+                            browseAncestor,
+                            f.ancestorVisible && f.node.visible));
                 }
             }
         }
@@ -586,7 +630,8 @@ final class ShortFormDetector {
             // and Repost together only appear in that menu, so
             // this flags over search, feed and profile alike.
             // A photo preview has no playing surface.
-            if (playingSurface && menuActions.size() >= 4
+            if ((playingSurface || (cardVideo && audioAny))
+                    && menuActions.size() >= 4
                     && menuActions.contains("report")
                     && menuActions.contains("repost")) {
                 return 1;

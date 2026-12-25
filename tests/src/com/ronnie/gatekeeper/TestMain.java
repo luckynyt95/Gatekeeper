@@ -1837,6 +1837,119 @@ public class TestMain {
                     ShortFormDetector.scan(IG, diagSearch), 0);
             eq("v1.18 IG diagnostic search grid stable",
                     ShortFormDetector.scan(IG, diagSearch), 0);
+            // ---- v1.19 effective visibility + Compose preview.
+            // Diagnostic-proven: stale viewer components report
+            // visible under a hidden ancestor while Search/feed
+            // is the real surface. They must never flag.
+            ShortFormDetector.Node staleViewer = new ShortFormDetector.Node(
+                    "", "FrameLayout", "", false, false);
+            staleViewer.add(node(
+                    "com.instagram.android:id/clips_viewer_view_pager",
+                    "", ""));
+            staleViewer.add(node(
+                    "com.instagram.android:id/clips_video_container",
+                    "", "reel by"));
+            ShortFormDetector.Node searchStaleHidden = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.Button", "search"),
+                    staleViewer,
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true),
+                    node("com.instagram.android:id/feed_tab",
+                            "", "home"),
+                    node("com.instagram.android:id/clips_tab",
+                            "", "reels"),
+                    node("com.instagram.android:id/profile_tab",
+                            "", "profile")));
+            eq("v1.19 IG search stale hidden viewer NOT flagged",
+                    ShortFormDetector.scan(IG, searchStaleHidden), 0);
+            // Same stale fragment over the feed: allowed.
+            ShortFormDetector.Node staleViewer2 = new ShortFormDetector.Node(
+                    "", "FrameLayout", "", false, false);
+            staleViewer2.add(node(
+                    "com.instagram.android:id/clips_video_container",
+                    "", "reel by"));
+            ShortFormDetector.Node feedStaleHidden = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", ""),
+                    staleViewer2,
+                    node("com.instagram.android:id/feed_tab",
+                            "", "home"),
+                    node("com.instagram.android:id/search_tab",
+                            "", "search and explore"),
+                    node("com.instagram.android:id/profile_tab",
+                            "", "profile")));
+            eq("v1.19 IG feed stale hidden viewer NOT flagged",
+                    ShortFormDetector.scan(IG, feedStaleHidden), 0);
+            // Compose preview: generic View surface, no IDs,
+            // menu descriptions with "button" suffix, audio.
+            ShortFormDetector.Node composeSurf = node("",
+                    "android.view.View", "");
+            composeSurf.wFrac = 0.94f; composeSurf.hFrac = 0.58f;
+            composeSurf.topFrac = 0.07f;
+            ShortFormDetector.Node composePreview = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.Button", "search"),
+                    composeSurf,
+                    node("", "android.view.View", "original audio"),
+                    node("", "android.view.View", "mute"),
+                    node("", "android.view.View", "like button"),
+                    node("", "android.view.View", "comment button"),
+                    node("", "android.view.View", "repost button"),
+                    node("", "android.view.View", "share button"),
+                    node("", "android.view.View", "report button")));
+            eq("v1.19 IG compose preview over search flagged",
+                    ShortFormDetector.scan(IG, composePreview), 1);
+            eq("v1.19 IG compose preview flags every scan",
+                    ShortFormDetector.scan(IG, composePreview), 1);
+            // Compose PHOTO preview: image surface, same menu,
+            // no audio. Allowed.
+            ShortFormDetector.Node composePhotoSurf = node("",
+                    "android.widget.ImageView", "");
+            composePhotoSurf.wFrac = 0.94f;
+            composePhotoSurf.hFrac = 0.58f;
+            composePhotoSurf.topFrac = 0.07f;
+            ShortFormDetector.Node composePhoto = pad(node("",
+                    "FrameLayout", "",
+                    composePhotoSurf,
+                    node("", "android.view.View", "like button"),
+                    node("", "android.view.View", "comment button"),
+                    node("", "android.view.View", "repost button"),
+                    node("", "android.view.View", "share button"),
+                    node("", "android.view.View", "report button")));
+            eq("v1.19 IG compose photo preview NOT flagged",
+                    ShortFormDetector.scan(IG, composePhoto), 0);
+            // Feed post, generic surface + icons + audio, but
+            // bottom-nav tab IDs present: allowed.
+            ShortFormDetector.Node feedGenericSurf = node("",
+                    "android.view.View", "");
+            feedGenericSurf.wFrac = 1.0f;
+            feedGenericSurf.hFrac = 0.60f;
+            feedGenericSurf.topFrac = 0.10f;
+            ShortFormDetector.Node feedGeneric = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", "", feedGenericSurf),
+                    node("", "", "original audio"),
+                    node("", "", "like"), node("", "", "comment"),
+                    node("", "", "share"), node("", "", "repost"),
+                    node("com.instagram.android:id/feed_tab",
+                            "", "home"),
+                    node("com.instagram.android:id/search_tab",
+                            "", "search and explore"),
+                    node("com.instagram.android:id/clips_tab",
+                            "", "reels"),
+                    node("com.instagram.android:id/profile_tab",
+                            "", "profile")));
+            eq("v1.19 IG feed generic surface with nav NOT flagged",
+                    ShortFormDetector.scan(IG, feedGeneric), 0);
+            check("v1.19 diag desc button variant whitelisted",
+                    "like".equals(
+                            Diagnostics.sanitizeDesc("Like button")));
             // Diagnostics: descriptions are whitelisted, content
             // never survives sanitising or formatting.
             check("v1.17 diag desc whitelist keeps controls",

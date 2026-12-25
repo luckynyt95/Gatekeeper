@@ -33,7 +33,9 @@ final class Diagnostics {
     static String sanitizeDesc(String raw) {
         if (raw == null) return "";
         String d = raw.toLowerCase(Locale.US).trim();
-        for (String e : DESC_EXACT) if (d.equals(e)) return e;
+        for (String e : DESC_EXACT) {
+            if (d.equals(e) || d.equals(e + " button")) return e;
+        }
         for (String c : DESC_CONTAINS) if (d.contains(c)) return c;
         if (d.startsWith("reel by")) return "reel by";
         if (d.startsWith("story")) return "story";
