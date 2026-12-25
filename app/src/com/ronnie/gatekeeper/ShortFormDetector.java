@@ -207,12 +207,30 @@ final class ShortFormDetector {
             "channel", "direct_inbox", "inbox",
     };
 
-    // Search/Explore surface: any visible search/explore/
-    // discover ID means browsing, never the viewer. Medium
-    // evidence and a stale selected Reels tab are suppressed
-    // there; only the viewer or a preview card flags.
-    private static final String[] SEARCH_ID = {
-            "search", "explore", "discover",
+    // Search/Explore SURFACE (not the bottom-nav tab, whose
+    // icon is visible on every main surface): a visible search
+    // bar / results / explore grid means browsing. Search never
+    // blocks: viewer, tab and medium evidence are all suppressed
+    // there; only a real preview state over it flags.
+    private static final String[] SEARCH_SURFACE_ID = {
+            "search_bar", "search_edit", "search_input",
+            "search_results", "search_fragment", "search_container",
+            "search_header", "action_bar_search", "explore_grid",
+            "explore_container", "explore_fragment", "discover_grid",
+            "discover_container", "explore_header",
+    };
+    private static final String[] SEARCH_SURFACE_CLASS = {
+            "searchfragment", "explorefragment", "discoverfragment",
+            "searchactivity", "exploreactivity",
+    };
+    // Bottom-nav tabs: present while browsing the feed, absent
+    // under a preview card. Used only to tell a feed post from
+    // a preview card with the same action icons.
+    private static final String[] NAV_TAB_DESC = {
+            "home", "search", "reels", "profile", "create",
+    };
+    private static final String[] NAV_CONTAINER_ID = {
+            "bottom_bar", "bottombar", "tab_bar", "navigation_bar",
     };
     // Preview action-menu items (content descriptions).
     private static final String[] MENU_ACTION = {
@@ -343,6 +361,9 @@ final class ShortFormDetector {
         boolean tabSelected = false;
         boolean profileSurface = false;
         boolean browseSurface = false;
+        boolean searchSurface = false;
+        boolean navContainer = false;
+        Set<String> navTabs = new HashSet<>();
         boolean storySurface = false;
         boolean storyViewer = false; // actually watching a story
         // Preview-container subtree state (full-screen windows).
@@ -357,6 +378,7 @@ final class ShortFormDetector {
         boolean winAudio = false;
         // Full-screen preview-card state (inset card + menu).
         boolean cardVideo = false;
+        boolean playingSurface = false;
         boolean audioAny = false;
         Set<String> menuActions = new HashSet<>();
         ArrayDeque<Frame> stack = new ArrayDeque<>();
@@ -409,13 +431,32 @@ final class ShortFormDetector {
                     browseSurface = true;
                 }
                 if (app == Prefs.APP_INSTAGRAM
-                        && (containsAny(id, SEARCH_ID)
-                                || desc.contains("search"))) {
+                        && (containsAny(id, SEARCH_SURFACE_ID)
+                                || containsAny(cls,
+                                        SEARCH_SURFACE_CLASS)
+                                || (cls.contains("edittext")
+                                        && desc.contains("search")))) {
+                    searchSurface = true;
                     browseSurface = true;
+                }
+                if (containsAny(id, NAV_CONTAINER_ID)) {
+                    navContainer = true;
+                }
+                for (String t : NAV_TAB_DESC) {
+                    if (desc.equals(t)) navTabs.add(t);
                 }
                 if (app == Prefs.APP_INSTAGRAM) {
                     for (String m : MENU_ACTION) {
                         if (desc.equals(m)) menuActions.add(m);
+                        // Action-bar icons may carry the signal in
+                        // their view ID instead of a description.
+                        if (!m.contains(" ") && id.contains(m)
+                                && (id.contains("button")
+                                        || id.contains("action")
+                                        || id.contains("icon")
+                                        || id.contains("_bar"))) {
+                            menuActions.add(m);
+                        }
                     }
                     if (containsAny(id, AUDIO_ID)
                             || desc.contains("mute")
@@ -423,12 +464,28 @@ final class ShortFormDetector {
                         audioAny = true;
                     }
                     boolean videoNode = containsAny(id, VIDEO_ID)
-                            || containsAny(cls, VIDEO_CLASS);
-                    if (videoNode && f.node.wFrac >= 0.65f
-                            && f.node.wFrac <= 0.985f
-                            && f.node.hFrac >= 0.28f
-                            && f.node.hFrac <= 0.80f
-                            && f.node.topFrac >= 0.03f) {
+                            || containsAny(cls, VIDEO_CLASS)
+                            || ((id.contains("media")
+                                    || id.contains("clips")
+                                    || id.contains("preview"))
+                                    && f.node.wFrac >= 0.5f
+                                    && f.node.hFrac >= 0.25f);
+                    if (videoNode) playingSurface = true;
+                    // Preview-card geometry, all variants: a
+                    // large playing surface that is inset from
+                    // the screen edges (full-width cards with a
+                    // header/action bar included), near the top.
+                    // Feed video is full-bleed with the bottom
+                    // nav present; the nav check below separates
+                    // the two when geometry alone cannot.
+                    float w = f.node.wFrac, h = f.node.hFrac;
+                    float top = f.node.topFrac;
+                    if (videoNode && w >= 0.60f && w <= 1.0f
+                            && h >= 0.40f && h <= 0.92f
+                            && top >= 0.015f && top <= 0.18f
+                            && top + h <= 0.99f
+                            && (w < 0.995f || top > 0.015f
+                                    || top + h < 0.985f)) {
                         cardVideo = true;
                     }
                 }
@@ -503,9 +560,6 @@ final class ShortFormDetector {
         if (storyViewer) {
             return visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1;
         }
-        // The actual full-screen viewer/player flags anywhere,
-        // including opened from a profile/channel grid.
-        if (viewerStrong) return 1;
         if (app == Prefs.APP_INSTAGRAM) {
             // Preview surface present as its own small window with
             // media playing in it.
@@ -516,19 +570,38 @@ final class ShortFormDetector {
             // and feed items (browse ancestor) never reach here.
             if (previewClips
                     || (previewVideo && previewAudio)) return 1;
-            // Inset preview card in a full-screen window: playing
-            // surface narrower than the screen + the preview
-            // action menu (incl. Report/Repost). Feed video is
-            // full-bleed width and never matches; a photo preview
-            // has no playing surface. Search/feed/story surfaces
-            // behind the card do not suppress it.
+            // Preview action-menu variant: Like/Comment/Repost/
+            // Share/Report list over a playing surface. Report
+            // and Repost together only appear in that menu, so
+            // this flags over search, feed and profile alike.
+            // A photo preview has no playing surface.
+            if (playingSurface && menuActions.size() >= 4
+                    && menuActions.contains("report")
+                    && menuActions.contains("repost")) {
+                return 1;
+            }
+            // Preview action-bar variant: inset playing card +
+            // Like/Comment/Share/Repost bar + audio, with no
+            // bottom nav (the card covers it). Feed posts carry
+            // the same icons but the bottom nav is present.
+            boolean bottomNav = navContainer || navTabs.size() >= 3;
             if (cardVideo && menuActions.size() >= 3
-                    && (menuActions.contains("report")
-                            || menuActions.contains("repost"))
-                    && (menuActions.size() >= 4 || audioAny)) {
+                    && audioAny && !bottomNav) {
                 return 1;
             }
         }
+        // Search/Explore never blocks. Stale viewer fragments,
+        // clips grid markers and a selected Reels tab during the
+        // tab transition are all suppressed there; a preview
+        // over search already flagged above, and a Reel opened
+        // from search replaces the search surface, so the viewer
+        // rule below still catches it.
+        if (searchSurface) {
+            return visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1;
+        }
+        // The actual full-screen viewer/player flags anywhere,
+        // including opened from a profile/channel grid.
+        if (viewerStrong) return 1;
         // Browsing a profile/channel/feed/search surface never
         // flags on medium evidence or a selected tab: on a
         // profile the selected Reels tab is the profile's own

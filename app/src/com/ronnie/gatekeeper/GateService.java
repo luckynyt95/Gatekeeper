@@ -37,6 +37,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.io.File;
+import java.io.FileOutputStream;
 
 /**
  * The gatekeeper itself. Guards Instagram and YouTube independently.
@@ -143,6 +145,14 @@ public class GateService extends AccessibilityService {
     private int pendingScanApp = -1;
     private long pendingScanAtMs = Long.MAX_VALUE;
     private final long[] lastScanAtMs = new long[Prefs.APP_COUNT];
+    // Diagnostic capture (user-started from the dashboard,
+    // auto-expires): structural markers only, de-duplicated,
+    // capped. See Diagnostics.
+    private final java.util.Set<String> diagSignatures =
+            new java.util.HashSet<>();
+    private int diagCaptures;
+    private long diagStartedAtMs;
+
     private final Runnable scanRunnable = () -> {
         int app = pendingScanApp;
         pendingScanApp = -1;
@@ -515,8 +525,11 @@ public class GateService extends AccessibilityService {
             } else {
                 scheduleShortFormScanUrgent(app);
             }
-            if (overlaySuppressed || !pkg.equals(foregroundPkg)
-                    || (shortForm[app] && overlayRoot == null)) {
+            // A stale short-form belief alone never pops the
+            // blocker on a tap (tapping Search after Reels did
+            // exactly that): the urgent scan above is the arbiter
+            // and shows the popup only on a fresh verdict.
+            if (overlaySuppressed || !pkg.equals(foregroundPkg)) {
                 // Proof the guarded app is really in front again
                 // (after an escape, a stale auto-dismiss, or a
                 // dropped entering event): gate/popup returns.
@@ -572,6 +585,8 @@ public class GateService extends AccessibilityService {
     private static final String[] NON_SHORT_CLASS_HINTS = {
             "mainactivity", "homeactivity", "watchwhile",
             "directinbox", "searchactivity", "profileactivity",
+            "searchfragment", "explorefragment", "discoverfragment",
+            "exploreactivity", "discoveractivity",
             "settingsactivity", "browseractivity",
             // Profile/channel surfaces (v4.1): browsing a profile
             // or channel is never Reels/Shorts, whatever markers
@@ -772,14 +787,25 @@ public class GateService extends AccessibilityService {
                 long areaB = (long) rb.width() * rb.height();
                 return Long.compare(areaA, areaB);
             });
+            java.util.List<ShortFormDetector.Node> diagTrees =
+                    new java.util.ArrayList<>();
+            java.util.List<Boolean> diagSmall =
+                    new java.util.ArrayList<>();
+            java.util.List<Integer> diagVerdicts =
+                    new java.util.ArrayList<>();
             for (AccessibilityNodeInfo root : roots) {
                 boolean isSmall = Boolean.TRUE.equals(small.get(root));
-                int v = ShortFormDetector.scan(app,
-                        snapshotTree(app, root), isSmall);
+                ShortFormDetector.Node tree = snapshotTree(app, root);
+                int v = ShortFormDetector.scan(app, tree, isSmall);
+                diagTrees.add(tree);
+                diagSmall.add(isSmall);
+                diagVerdicts.add(v);
                 if (v == 1) { verdict = 1; break; }
                 if (v == 0) verdict = 0;
                 else if (isSmall) smallInconclusive = true;
             }
+            captureDiagnostics(app, diagTrees, diagSmall,
+                    diagVerdicts);
             // A small window that could not be judged yet (still
             // animating in) must not be cleared by the clean
             // full-screen window behind it: keep prior belief and
@@ -833,7 +859,7 @@ public class GateService extends AccessibilityService {
      */
     private ShortFormDetector.Node snapshotTree(int app,
             AccessibilityNodeInfo root) {
-        ShortFormDetector.Node rootNode = snapshotNode(root);
+        ShortFormDetector.Node rootNode = snapshotNode(root, 0);
         ArrayDeque<Object[]> stack = new ArrayDeque<>();
         stack.add(new Object[]{root, rootNode, 0});
         int visited = 0;
@@ -860,7 +886,8 @@ public class GateService extends AccessibilityService {
                 AccessibilityNodeInfo child = null;
                 try { child = info.getChild(i); } catch (Exception ignored) {}
                 if (child == null) continue;
-                ShortFormDetector.Node childNode = snapshotNode(child);
+                ShortFormDetector.Node childNode =
+                        snapshotNode(child, depth + 1);
                 if (childNode.visible
                         && ShortFormDetector.isStrongMarker(app,
                                 childNode.viewId,
@@ -889,7 +916,8 @@ public class GateService extends AccessibilityService {
         return rootNode;
     }
 
-    private ShortFormDetector.Node snapshotNode(AccessibilityNodeInfo info) {
+    private ShortFormDetector.Node snapshotNode(AccessibilityNodeInfo info,
+                                                int depth) {
         String id = "", cls = "", desc = "";
         try {
             String r = info.getViewIdResourceName();
@@ -907,12 +935,20 @@ public class GateService extends AccessibilityService {
         boolean descWorth = clsLow.contains("text")
                 || clsLow.contains("image")
                 || clsLow.contains("button")
+                || clsLow.contains("edit")
                 || idLow.contains("menu") || idLow.contains("audio")
                 || idLow.contains("mute") || idLow.contains("story")
                 || idLow.contains("reel") || idLow.contains("clips")
                 || idLow.contains("shorts")
                 || idLow.contains("preview")
-                || idLow.contains("context");
+                || idLow.contains("context")
+                || idLow.contains("search") || idLow.contains("explore")
+                || idLow.contains("discover") || idLow.contains("tab")
+                || idLow.contains("nav") || idLow.contains("bottom")
+                || idLow.contains("action") || idLow.contains("like")
+                || idLow.contains("comment") || idLow.contains("share")
+                || idLow.contains("repost") || idLow.contains("report")
+                || idLow.contains("profile") || idLow.contains("home");
         try {
             CharSequence d = descWorth
                     ? info.getContentDescription() : null;
@@ -922,21 +958,12 @@ public class GateService extends AccessibilityService {
                 // (short-form, audio/mute, preview-menu and story
                 // controls); every other description — names,
                 // captions, content — is dropped on the spot.
-                if (dl.contains("reel") || dl.contains("shorts")
-                        || dl.contains("clips")
-                        || dl.contains("mute")
-                        || dl.contains("original audio")
-                        || dl.equals("view profile")
-                        || dl.equals("repost")
-                        || dl.equals("like")
-                        || dl.equals("comment")
-                        || dl.equals("report")
-                        || dl.equals("share")
-                        || dl.contains("search")
-                        || dl.contains("explore")
-                        || dl.startsWith("story")
-                        || dl.contains("view story")) {
-                    desc = dl;
+                String clean = Diagnostics.sanitizeDesc(dl);
+                if (!clean.isEmpty()
+                        || dl.contains("reels player")
+                        || dl.contains("shorts player")
+                        || dl.startsWith("reel by")) {
+                    desc = clean.isEmpty() ? dl : clean;
                 }
             }
         } catch (Exception ignored) {}
@@ -949,10 +976,16 @@ public class GateService extends AccessibilityService {
         // Bounds fractions only for plausible playing surfaces:
         // the preview card is inset, feed video is full-bleed.
         String clsLow2 = cls.toLowerCase(Locale.US);
-        if (clsLow2.contains("surfaceview")
+        if (depth <= 5
+                || clsLow2.contains("surfaceview")
                 || clsLow2.contains("textureview")
                 || clsLow2.contains("videoview")
-                || idLow.contains("video")) {
+                || idLow.contains("video")
+                || idLow.contains("media")
+                || idLow.contains("clips")
+                || idLow.contains("preview")
+                || idLow.contains("card")
+                || idLow.contains("player")) {
             try {
                 android.graphics.Rect r = new android.graphics.Rect();
                 info.getBoundsInScreen(r);
@@ -966,6 +999,47 @@ public class GateService extends AccessibilityService {
             } catch (Exception ignored) {}
         }
         return node;
+    }
+
+    /**
+     * Append structural captures while the user-started
+     * diagnostic window is open. De-duplicated by signature and
+     * capped; the file lives in cache and leaves the phone only
+     * if the user shares it from the dashboard.
+     */
+    private void captureDiagnostics(int app,
+            java.util.List<ShortFormDetector.Node> trees,
+            java.util.List<Boolean> small,
+            java.util.List<Integer> verdicts) {
+        try {
+            long now = System.currentTimeMillis();
+            if (prefs == null || !prefs.diagnosticsOn(now)) return;
+            if (diagStartedAtMs == 0
+                    || now - diagStartedAtMs > Diagnostics.CAPTURE_MS) {
+                diagStartedAtMs = now;
+                diagSignatures.clear();
+                diagCaptures = 0;
+            }
+            File f = new File(getCacheDir(), Diagnostics.FILE_NAME);
+            if (f.length() > Diagnostics.MAX_FILE_BYTES) return;
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < trees.size()
+                    && diagCaptures < Diagnostics.MAX_CAPTURES; i++) {
+                String sig = Diagnostics.signature(trees.get(i));
+                if (!diagSignatures.add(sig)) continue;
+                diagCaptures++;
+                out.append(Diagnostics.formatCapture(
+                        Prefs.APP_NAMES[app], verdicts.get(i),
+                        small.get(i), now - diagStartedAtMs,
+                        trees.get(i)));
+            }
+            if (out.length() == 0) return;
+            FileOutputStream fos = new FileOutputStream(f, true);
+            fos.write(out.toString().getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {
+            // Diagnostics must never affect the gate.
+        }
     }
 
     /**

@@ -269,6 +269,17 @@ final class Prefs {
         sp.edit().putBoolean("battery_exemption_asked", true).apply();
     }
 
+    // Diagnostic capture window (user-started, auto-expires).
+    long diagnosticsUntilMs() {
+        return sp.getLong("diagnostics_until_ms", 0);
+    }
+    void setDiagnosticsUntilMs(long untilMs) {
+        sp.edit().putLong("diagnostics_until_ms", untilMs).apply();
+    }
+    boolean diagnosticsOn(long nowMs) {
+        return diagnosticsUntilMs() > nowMs;
+    }
+
     /**
      * Pure parse of Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
      * (colon-separated flattened component names, long or short

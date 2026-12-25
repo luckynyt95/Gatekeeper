@@ -1710,6 +1710,132 @@ public class TestMain {
                     node("", "", "report")));
             eq("v1.16 IG preview card over search flagged",
                     ShortFormDetector.scan(IG, previewOverSearch), 1);
+
+            // ---- v1.17 preview variants + Search never blocks.
+            // Attached variant: full-width card, header, audio +
+            // mute, Like/Comment/Share/Repost action bar, no
+            // side menu, no bottom nav. Flags every scan.
+            ShortFormDetector.Node barSurf = node(
+                    "com.instagram.android:id/media_container",
+                    "android.view.TextureView", "");
+            barSurf.wFrac = 0.96f; barSurf.hFrac = 0.72f;
+            barSurf.topFrac = 0.09f;
+            ShortFormDetector.Node barPreview = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/search_results",
+                            "", ""),
+                    barSurf,
+                    node("", "", "original audio"),
+                    node("", "android.widget.ImageView", "mute"),
+                    node("", "LinearLayout", "",
+                            node("", "", "like"),
+                            node("", "", "comment"),
+                            node("", "", "share"),
+                            node("", "", "repost"))));
+            eq("v1.17 IG action-bar preview card flagged",
+                    ShortFormDetector.scan(IG, barPreview), 1);
+            eq("v1.17 IG action-bar preview flags again",
+                    ShortFormDetector.scan(IG, barPreview), 1);
+            // Same card as a PHOTO: no playing surface, allowed.
+            ShortFormDetector.Node barPhoto = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/media_image",
+                            "android.widget.ImageView", ""),
+                    node("", "LinearLayout", "",
+                            node("", "", "like"),
+                            node("", "", "comment"),
+                            node("", "", "share"),
+                            node("", "", "repost"))));
+            eq("v1.17 IG action-bar photo card NOT flagged",
+                    ShortFormDetector.scan(IG, barPhoto), 0);
+            // Feed post with the same icons/audio/geometry but
+            // bottom nav present: feed stays allowed.
+            ShortFormDetector.Node feedSurf2 = node(
+                    "com.instagram.android:id/video_surface",
+                    "android.view.SurfaceView", "");
+            feedSurf2.wFrac = 1.0f; feedSurf2.hFrac = 0.60f;
+            feedSurf2.topFrac = 0.10f;
+            ShortFormDetector.Node feedWithNav = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/feed_container",
+                            "", "", feedSurf2),
+                    node("", "", "original audio"),
+                    node("", "", "mute"),
+                    node("", "", "like"),
+                    node("", "", "comment"),
+                    node("", "", "share"),
+                    node("", "", "repost"),
+                    node("com.instagram.android:id/bottom_bar",
+                            "", "",
+                            node("", "", "home"),
+                            node("", "", "search"),
+                            node("", "", "reels"),
+                            node("", "", "profile"))));
+            eq("v1.17 IG feed post with bottom nav NOT flagged",
+                    ShortFormDetector.scan(IG, feedWithNav), 0);
+            // Search surface with stale viewer fragment + selected
+            // Reels tab + clips grid: Search never blocks.
+            ShortFormDetector.Node searchStale = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/search_bar",
+                            "android.widget.EditText", "search"),
+                    node("com.instagram.android:id/explore_grid",
+                            "", "",
+                            node("com.instagram.android:id/clips_viewer_view_pager",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_action_bar",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_caption",
+                                    "", "")),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/clips_tab",
+                            "", "reels", true, true),
+                    node("com.instagram.android:id/bottom_bar",
+                            "", "",
+                            node("", "", "home"),
+                            node("", "", "search"),
+                            node("", "", "reels"),
+                            node("", "", "profile"))));
+            eq("v1.17 IG search with stale viewer NOT flagged",
+                    ShortFormDetector.scan(IG, searchStale), 0);
+            // Bottom-nav Search icon alone (visible on the Reels
+            // viewer too) must not suppress the viewer.
+            ShortFormDetector.Node viewerWithNav = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/clips_viewer_view_pager",
+                            "", ""),
+                    node("com.instagram.android:id/bottom_bar",
+                            "", "",
+                            node("", "", "home"),
+                            node("", "", "search"),
+                            node("", "", "reels"),
+                            node("", "", "profile"))));
+            eq("v1.17 IG viewer with nav search icon flagged",
+                    ShortFormDetector.scan(IG, viewerWithNav), 1);
+            // Diagnostics: descriptions are whitelisted, content
+            // never survives sanitising or formatting.
+            check("v1.17 diag desc whitelist keeps controls",
+                    "like".equals(Diagnostics.sanitizeDesc("Like"))
+                            && "original audio".equals(
+                                    Diagnostics.sanitizeDesc(
+                                            "someone · Original audio")));
+            check("v1.17 diag desc drops content",
+                    Diagnostics.sanitizeDesc("a private caption")
+                            .isEmpty()
+                            && Diagnostics.sanitizeDesc("username123")
+                                    .isEmpty());
+            ShortFormDetector.Node diagTree = pad(node(
+                    "com.instagram.android:id/search_bar",
+                    "android.widget.EditText", "search"));
+            String diagOut = Diagnostics.formatCapture(
+                    "Instagram", 0, false, 3000, diagTree);
+            check("v1.17 diag capture structural only",
+                    diagOut.contains("search_bar")
+                            && diagOut.contains("verdict=0")
+                            && !diagOut.contains("username"));
+            check("v1.17 diag signature stable",
+                    Diagnostics.signature(diagTree).equals(
+                            Diagnostics.signature(diagTree)));
         }
 
         // ---- v4.1 arbiter: fail toward gone

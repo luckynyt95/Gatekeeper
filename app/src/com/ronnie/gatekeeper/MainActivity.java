@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
     private final TextView[] weekMeta = new TextView[Prefs.APP_COUNT];
     private final WeekBarsView[] weekBars = new WeekBarsView[Prefs.APP_COUNT];
     private TextView weekScrollCombined;
+    private TextView diagStatus;
+    private TextView diagToggle;
     private final TextView[][] capChips =
             new TextView[Prefs.APP_COUNT][Prefs.SCROLL_CAP_OPTIONS_MIN.length];
 
@@ -110,6 +112,8 @@ public class MainActivity extends Activity {
         wizardSettingsStatus = null;
         wizardNotifButton = null;
         wizardBatteryButton = null;
+        diagStatus = null;
+        diagToggle = null;
         setContentView(buildUi());
         refresh();
     }
@@ -338,6 +342,11 @@ public class MainActivity extends Activity {
                         + "spot the Reels/Shorts viewer. It never "
                         + "reads your messages, text, or content, "
                         + "and it never looks at other apps.\n\n"
+                        + "• Diagnostic capture is off unless "
+                                + "you start it on the dashboard. "
+                                + "It records screen structure "
+                                + "only and is shared only if you "
+                                + "tap Share.\n\n"
                         + "• Your times and choices are "
                         + "stored only on this phone. The weekly "
                         + "report card is made on the phone and "
@@ -487,6 +496,40 @@ public class MainActivity extends Activity {
         rc.addView(share, topMargin(14));
         col.addView(rc, topMargin(16));
 
+        // Diagnostic capture: user-started, structural only.
+        LinearLayout diag = card();
+        diag.addView(Ui.text(this, "Diagnostics", 20, Ui.TEXT, true));
+        TextView diagSub = Ui.text(this,
+                "If Reels/Shorts blocking misbehaves, start a "
+                        + "capture, open Search, a Reel preview, "
+                        + "the feed and a story for a few seconds "
+                        + "each, then share the file. It records "
+                        + "screen structure only — no text, names "
+                        + "or messages — and stops by itself after "
+                        + "10 minutes.",
+                14, Ui.MUTED, false);
+        diagSub.setLineSpacing(0, 1.35f);
+        diag.addView(diagSub, topMargin(6));
+        diagStatus = Ui.text(this, "", 14, Ui.AMBER, true);
+        diag.addView(diagStatus, topMargin(10));
+        diagToggle = bigButton("Start diagnostic capture");
+        Ui.springy(diagToggle, v -> toggleDiagnostics());
+        diag.addView(diagToggle, topMargin(12));
+        TextView diagShare = bigButton("Share diagnostic file");
+        Ui.springy(diagShare, v -> shareDiagnostics());
+        diag.addView(diagShare, topMargin(12));
+        TextView diagClear = Ui.text(this, "Clear diagnostic file",
+                15, Ui.CYAN, true);
+        diagClear.setPadding(0, Ui.dp(this, 12), 0, 0);
+        Ui.springy(diagClear, v -> {
+            new File(getCacheDir(), Diagnostics.FILE_NAME).delete();
+            Toast.makeText(this, "Diagnostic file cleared",
+                    Toast.LENGTH_SHORT).show();
+            refresh();
+        });
+        diag.addView(diagClear);
+        col.addView(diag, topMargin(16));
+
         // Setup guide + privacy entries.
         LinearLayout links = card();
         TextView setup = Ui.text(this, "Setup guide", 16, Ui.CYAN, true);
@@ -519,6 +562,53 @@ public class MainActivity extends Activity {
             startActivity(Intent.createChooser(send, "Share my week"));
         } catch (Exception e) {
             Toast.makeText(this, "Could not make the report card",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void toggleDiagnostics() {
+        long now = System.currentTimeMillis();
+        if (prefs.diagnosticsOn(now)) {
+            prefs.setDiagnosticsUntilMs(0);
+            Toast.makeText(this, "Diagnostic capture stopped",
+                    Toast.LENGTH_SHORT).show();
+        } else {
+            try {
+                File f = new File(getCacheDir(),
+                        Diagnostics.FILE_NAME);
+                FileOutputStream out = new FileOutputStream(f);
+                out.write(Diagnostics.header("1.17", 42,
+                        Build.BRAND, Build.MODEL,
+                        Build.VERSION.SDK_INT).getBytes("UTF-8"));
+                out.close();
+            } catch (Exception ignored) {}
+            prefs.setDiagnosticsUntilMs(now + Diagnostics.CAPTURE_MS);
+            Toast.makeText(this,
+                    "Capture on for 10 minutes — open Search, "
+                            + "a Reel preview, feed and a story",
+                    Toast.LENGTH_LONG).show();
+        }
+        refresh();
+    }
+
+    private void shareDiagnostics() {
+        File f = new File(getCacheDir(), Diagnostics.FILE_NAME);
+        if (!f.exists() || f.length() == 0) {
+            Toast.makeText(this,
+                    "No diagnostic file yet — start a capture first",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_STREAM,
+                    ReportProvider.diagnosticsUri());
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send,
+                    "Share diagnostic file"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not share the file",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -688,6 +778,22 @@ public class MainActivity extends Activity {
                 int blocks = prefs.weekBlocks(app, thisWeek);
                 weekMeta[app].setText(opens + " opens · " + blocks
                         + " " + Prefs.APP_BLOCK_MIN + "-min blocks this week");
+            }
+        }
+        if (diagStatus != null) {
+            boolean on = prefs.diagnosticsOn(now);
+            File df = new File(getCacheDir(), Diagnostics.FILE_NAME);
+            diagStatus.setText(on
+                    ? "Capture is ON — open Search, a Reel "
+                            + "preview, the feed and a story."
+                    : df.exists() && df.length() > 0
+                            ? "Capture off. A diagnostic file is "
+                                    + "ready to share."
+                            : "Capture is off.");
+            if (diagToggle != null) {
+                diagToggle.setText(on
+                        ? "Stop diagnostic capture"
+                        : "Start diagnostic capture");
             }
         }
         if (weekScrollCombined != null) {

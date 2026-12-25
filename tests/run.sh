@@ -19,5 +19,6 @@ rm -rf "$ROOT/tests/classes" && mkdir -p "$ROOT/tests/classes"
   "$ROOT/app/src/com/ronnie/gatekeeper/OverlaySafety.java" \
   "$ROOT/app/src/com/ronnie/gatekeeper/ShortFormDetector.java" \
   "$ROOT/app/src/com/ronnie/gatekeeper/ForegroundPicker.java" \
+  "$ROOT/app/src/com/ronnie/gatekeeper/Diagnostics.java" \
   "$ROOT/tests/src/com/ronnie/gatekeeper/TestMain.java"
 "$JAVA" -cp "$ROOT/tests/classes" com.ronnie.gatekeeper.TestMain
