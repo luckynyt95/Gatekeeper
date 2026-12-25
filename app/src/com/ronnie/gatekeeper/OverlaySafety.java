@@ -202,6 +202,38 @@ final class OverlaySafety {
                 : WINDOW_ACCESSIBILITY_OVERLAY;
     }
 
+    /** Short overlay fade; content is never staggered in. */
+    static final long OVERLAY_FADE_MS = 90;
+
+    /**
+     * Grace after "Continue to search": the popup is already gone
+     * and Instagram's search field is being focused. A scan in
+     * this window may still see the unfocused Explore grid; it
+     * must not re-cover before focus/keyboard land.
+     */
+    static final long SEARCH_CONTINUE_GRACE_MS = 2_500;
+
+    /**
+     * Cover the Explore grid only while it is really the surface:
+     * not while the user is searching (field focused or results
+     * up) and not during the Continue grace window. Returning to
+     * the unfocused grid after searching re-covers it, so grid
+     * Reels still cannot be opened or previewed.
+     */
+    static boolean shouldCoverSearch(boolean gridActive,
+                                     boolean continueActive,
+                                     boolean searchFocused,
+                                     boolean searchResults,
+                                     long msSinceContinue) {
+        if (!gridActive) return false;
+        if (searchFocused || searchResults) return false;
+        if (continueActive
+                && msSinceContinue < SEARCH_CONTINUE_GRACE_MS) {
+            return false;
+        }
+        return true;
+    }
+
     /** Immediate event scan, bounded only by a short interval. */
     static long scanDelayMs(long debounceMs, long minIntervalMs,
                             long sinceLastMs) {

@@ -1,0 +1,1 @@
+Smoother, lighter popup animation. System status and navigation bars stay visible over the full-screen popup. Continue to search removes the popup instantly and opens Instagram search; returning to the Explore grid covers it again.

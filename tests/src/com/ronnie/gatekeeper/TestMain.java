@@ -2058,6 +2058,29 @@ public class TestMain {
                     OverlaySafety.scanDelayMs(0, 50, 20), 30);
             eq("v1.21 content scan fast",
                     OverlaySafety.scanDelayMs(30, 80, 1_000), 30);
+            // v1.22: Continue drops popup; searching stays open,
+            // returning to unfocused grid re-covers.
+            check("v1.22 grid covered before continue",
+                    OverlaySafety.shouldCoverSearch(
+                            true, false, false, false, 0));
+            check("v1.22 continue grace no re-cover",
+                    !OverlaySafety.shouldCoverSearch(
+                            true, true, false, false, 100));
+            check("v1.22 focused search stays open",
+                    !OverlaySafety.shouldCoverSearch(
+                            true, true, true, false, 60_000));
+            check("v1.22 results stay open",
+                    !OverlaySafety.shouldCoverSearch(
+                            true, true, false, true, 60_000));
+            check("v1.22 back on grid re-covers",
+                    OverlaySafety.shouldCoverSearch(true, true,
+                            false, false,
+                            OverlaySafety.SEARCH_CONTINUE_GRACE_MS));
+            check("v1.22 no grid no cover",
+                    !OverlaySafety.shouldCoverSearch(
+                            false, false, false, false, 0));
+            check("v1.22 short fade",
+                    OverlaySafety.OVERLAY_FADE_MS <= 100);
             coverBar.focused = true;
             check("v1.20 typing uncovers search",
                     !ShortFormDetector.scanResult(IG, coverGrid, false)

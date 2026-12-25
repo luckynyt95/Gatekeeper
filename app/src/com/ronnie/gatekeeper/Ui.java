@@ -1,6 +1,5 @@
 package com.ronnie.gatekeeper;
 
-import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -160,19 +159,16 @@ final class Ui {
         v.setOnTouchListener((view, ev) -> {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    view.animate().scaleX(0.94f).scaleY(0.94f)
-                            .setDuration(90).start();
+                    view.animate().scaleX(0.96f).scaleY(0.96f)
+                            .setDuration(70).start();
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    ObjectAnimator sx = ObjectAnimator.ofFloat(view, "scaleX", 1f);
-                    sx.setDuration(320);
-                    sx.setInterpolator(new OvershootInterpolator(2.4f));
-                    sx.start();
-                    ObjectAnimator sy = ObjectAnimator.ofFloat(view, "scaleY", 1f);
-                    sy.setDuration(320);
-                    sy.setInterpolator(new OvershootInterpolator(2.4f));
-                    sy.start();
+                    view.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(180)
+                            .setInterpolator(
+                                    new OvershootInterpolator(1.6f))
+                            .start();
                     break;
             }
             return false; // let click handling proceed

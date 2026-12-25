@@ -2,6 +2,7 @@ package com.ronnie.gatekeeper;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -22,7 +23,7 @@ import java.util.Random;
 /**
  * Hand-built interactive views: flowing themed background, swipeable
  * intention cards, countdown ring, confetti, flame.
- * Pure canvas, no libraries, ~30fps frame loops that stop when detached.
+ * Pure canvas, no libraries. Background is a cached bitmap;
  */
 final class Views {
     private Views() {}
@@ -33,114 +34,80 @@ final class Views {
     // ==================================================================
     static final class AnimatedBackground extends View {
         private final Ui.Theme theme;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG
+                | Paint.FILTER_BITMAP_FLAG);
         private final Random rnd = new Random(42);
-        private final float[] px, py, pr, ps; // particle x, y, radius, speed
-        private long startMs;
-        private float touchX = -1, touchY = -1;
-        private boolean running;
+        private final float[] px, py, pr; // static ring/triangle spots
+        private Bitmap cached;
+        private int cachedW, cachedH;
         AnimatedBackground(Context c, Ui.Theme theme) {
             super(c);
             this.theme = theme;
-            int n = 16;
-            px = new float[n]; py = new float[n]; pr = new float[n]; ps = new float[n];
+            setLayerType(LAYER_TYPE_HARDWARE, null);
+            int n = 12;
+            px = new float[n]; py = new float[n]; pr = new float[n];
             for (int i = 0; i < n; i++) {
                 px[i] = rnd.nextFloat();
                 py[i] = rnd.nextFloat();
-                pr[i] = 6 + rnd.nextFloat() * 26;
-                ps[i] = 0.008f + rnd.nextFloat() * 0.02f;
+                pr[i] = 8 + rnd.nextFloat() * 24;
             }
         }
 
-        @Override protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            if (startMs == 0) startMs = System.currentTimeMillis();
-            running = true;
-            postInvalidateDelayed(50);
-        }
+        // No frame loop and no touch glow: the scene is rendered
+        // once per size (half resolution, smooth gradient) and
+        // blitted. A full-screen gradient redraw every frame was
+        // the popup lag.
+        void setTouch(float x, float y) {}
+        void clearTouch() {}
 
-        @Override protected void onDetachedFromWindow() {
-            running = false;
-            super.onDetachedFromWindow();
-        }
-
-        void setTouch(float x, float y) {
-            touchX = x;
-            touchY = y;
-        }
-        void clearTouch() { touchX = -1; touchY = -1; }
-
-        @Override protected void onDraw(Canvas canvas) {
-            int w = getWidth(), h = getHeight();
-            if (w == 0 || h == 0) return;
-            // The window already ends exactly at the system
-            // bar edges, so the scene simply fills it whole.
-            drawScene(canvas, w, h);
-        }
-
-        private void drawScene(Canvas canvas, int w, int h) {
-            float t = (System.currentTimeMillis() - startMs) / 1000f;
-
-            // Flowing gradient: endpoints orbit slowly so colors wash
-            // across the screen like a living wave.
-            double ang = t * 0.16;
-            float cx = w / 2f, cy = h / 2f;
-            float rad = Math.max(w, h) * 0.85f;
-            float x0 = cx + (float) Math.cos(ang) * rad;
-            float y0 = cy + (float) Math.sin(ang) * rad;
-            float x1 = cx - (float) Math.cos(ang) * rad;
-            float y1 = cy - (float) Math.sin(ang) * rad;
-            // Shift the wave toward the finger a little (parallax).
-            if (touchX >= 0) {
-                x0 += (touchX - cx) * 0.18f;
-                y0 += (touchY - cy) * 0.18f;
+        @Override protected void onSizeChanged(int w, int h,
+                                               int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            if (w > 0 && h > 0 && (w != cachedW || h != cachedH)) {
+                cachedW = w; cachedH = h;
+                renderCache(w, h);
             }
-            // Opaque base FIRST: the overlay must never let the
-            // app behind bleed through (v3.4 screenshots showed
-            // Instagram text ghosting through the gate).
+        }
+
+        private void renderCache(int w, int h) {
+            int bw = Math.max(1, w / 2), bh = Math.max(1, h / 2);
+            Bitmap bmp = Bitmap.createBitmap(bw, bh,
+                    Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(null);
             paint.setColor(Color.rgb(10, 8, 22));
-            canvas.drawRect(0, 0, w, h, paint);
-            paint.setShader(new LinearGradient(x0, y0, x1, y1,
+            canvas.drawRect(0, 0, bw, bh, paint);
+            paint.setShader(new LinearGradient(0, 0, bw, bh,
                     theme.gradient, null, Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, h, paint);
-            paint.setShader(null);
-
-            // Darken toward the bottom so white type stays readable.
-            paint.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[]{Color.argb(70, 0, 0, 0), Color.argb(205, 0, 0, 0)},
+            canvas.drawRect(0, 0, bw, bh, paint);
+            paint.setShader(new LinearGradient(0, 0, 0, bh,
+                    new int[]{Color.argb(70, 0, 0, 0),
+                            Color.argb(205, 0, 0, 0)},
                     null, Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, h, paint);
-            paint.setShader(null);
-
-            // Drifting soft glows.
+            canvas.drawRect(0, 0, bw, bh, paint);
             for (int i = 0; i < 3; i++) {
-                float gx = w * (0.25f + 0.25f * i)
-                        + (float) Math.sin(t * 0.35 + i * 2.1) * w * 0.10f;
-                float gy = h * (0.22f + 0.26f * i)
-                        + (float) Math.cos(t * 0.28 + i * 1.7) * h * 0.07f;
-                float gr = w * (0.34f + 0.08f * i);
-                int col = theme.gradient[(i * 2 + 1) % theme.gradient.length];
+                float gx = bw * (0.25f + 0.25f * i);
+                float gy = bh * (0.22f + 0.26f * i);
+                float gr = bw * (0.34f + 0.08f * i);
+                int col = theme.gradient[(i * 2 + 1)
+                        % theme.gradient.length];
                 paint.setShader(new RadialGradient(gx, gy, gr,
-                        Color.argb(90, Color.red(col), Color.green(col), Color.blue(col)),
-                        Color.argb(0, Color.red(col), Color.green(col), Color.blue(col)),
+                        Color.argb(90, Color.red(col), Color.green(col),
+                                Color.blue(col)),
+                        Color.argb(0, Color.red(col), Color.green(col),
+                                Color.blue(col)),
                         Shader.TileMode.CLAMP));
                 canvas.drawCircle(gx, gy, gr, paint);
             }
             paint.setShader(null);
-
-            // Floating shapes rising slowly: rings (Instagram) or
-            // play triangles (YouTube).
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Ui.dp(getContext(), 2));
+            paint.setStrokeWidth(Math.max(1f,
+                    Ui.dp(getContext(), 2) / 2f));
             for (int i = 0; i < px.length; i++) {
-                float yy = py[i] - (t * ps[i]) % 1.15f;
-                if (yy < -0.08f) yy += 1.15f;
-                float xx = px[i] + (float) Math.sin(t * 0.6 + i) * 0.012f;
-                float alpha = 26 + 30 * (0.5f + 0.5f * (float) Math.sin(t + i * 1.3));
-                paint.setColor(Color.argb((int) alpha, 255, 255, 255));
-                float cxp = xx * w, cyp = yy * h, r = Ui.dp(getContext(), pr[i]);
+                paint.setColor(Color.argb(42, 255, 255, 255));
+                float cxp = px[i] * bw, cyp = py[i] * bh;
+                float r = Ui.dp(getContext(), pr[i]) / 2f;
                 if (theme.playMotifs) {
                     Path tri = new Path();
                     tri.moveTo(cxp - r * 0.6f, cyp - r);
@@ -152,19 +119,25 @@ final class Views {
                     canvas.drawCircle(cxp, cyp, r, paint);
                 }
             }
+            if (cached != null) cached.recycle();
+            cached = bmp;
+        }
 
-            // Finger glow.
-            if (touchX >= 0) {
-                float gr = Ui.dp(getContext(), 130);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setShader(new RadialGradient(touchX, touchY, gr,
-                        Color.argb(70, 255, 255, 255), Color.argb(0, 255, 255, 255),
-                        Shader.TileMode.CLAMP));
-                canvas.drawCircle(touchX, touchY, gr, paint);
-                paint.setShader(null);
+        @Override protected void onDraw(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            if (cached == null || w != cachedW || h != cachedH) {
+                cachedW = w; cachedH = h;
+                renderCache(w, h);
             }
+            canvas.drawBitmap(cached, null,
+                    new RectF(0, 0, w, h), paint);
+        }
 
-            if (running) postInvalidateDelayed(50);
+        @Override protected void onDetachedFromWindow() {
+            if (cached != null) { cached.recycle(); cached = null; }
+            cachedW = cachedH = 0;
+            super.onDetachedFromWindow();
         }
     }
 
@@ -207,7 +180,7 @@ final class Views {
                 return;
             }
             snap = ValueAnimator.ofFloat(offset, current);
-            snap.setDuration(380);
+            snap.setDuration(300);
             snap.setInterpolator(new OvershootInterpolator(1.15f));
             snap.addUpdateListener(a -> {
                 offset = (Float) a.getAnimatedValue();
@@ -234,12 +207,17 @@ final class Views {
                 card.setScaleY(scale);
                 card.setAlpha(1f - Math.min(0.55f, Math.abs(dist) * 0.55f));
                 int cw = Math.round(cardW);
-                int ch = card.getMeasuredHeight() > 0
-                        ? card.getMeasuredHeight() : h;
-                card.measure(
-                        MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST));
-                ch = card.getMeasuredHeight();
+                // Measure only when the width actually changed;
+                // measuring every animation frame caused lag.
+                if (card.getMeasuredWidth() != cw
+                        || card.getMeasuredHeight() == 0) {
+                    card.measure(
+                            MeasureSpec.makeMeasureSpec(cw,
+                                    MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(h,
+                                    MeasureSpec.AT_MOST));
+                }
+                int ch = card.getMeasuredHeight();
                 int left = Math.round(cx - cw / 2f);
                 int top = (h - ch) / 2;
                 card.layout(left, top, left + cw, top + ch);
@@ -349,7 +327,7 @@ final class Views {
 
         void burst(Runnable onDone) {
             this.onDone = onDone;
-            int n = 110;
+            int n = 60;
             x = new float[n]; y = new float[n]; vx = new float[n];
             vy = new float[n]; rot = new float[n]; vr = new float[n];
             size = new float[n]; color = new int[n];
@@ -392,7 +370,7 @@ final class Views {
                 canvas.restore();
             }
             if (t < 1.7f && anyVisible) {
-                postInvalidateDelayed(16);
+                postInvalidateDelayed(33);
             } else {
                 fired = false;
                 if (onDone != null) onDone.run();
