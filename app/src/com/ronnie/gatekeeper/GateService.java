@@ -69,12 +69,18 @@ public class GateService extends AccessibilityService {
     private static final int STATE_SESSION = Prefs.STATE_SESSION;
     private static final int STATE_BLOCKED = Prefs.STATE_BLOCKED;
 
-    private static final int OVERLAY_NONE = 0;
-    private static final int OVERLAY_GATE = 1;
-    private static final int OVERLAY_CELEBRATE = 2;
-    private static final int OVERLAY_REELS = 3;
-    private static final int OVERLAY_APP_BLOCK = 4;
-    private static final int OVERLAY_SEARCH = 5;
+    private static final int OVERLAY_NONE =
+            OverlaySafety.OVERLAY_NONE;
+    private static final int OVERLAY_GATE =
+            OverlaySafety.OVERLAY_GATE;
+    private static final int OVERLAY_CELEBRATE =
+            OverlaySafety.OVERLAY_CELEBRATE;
+    private static final int OVERLAY_REELS =
+            OverlaySafety.OVERLAY_REELS;
+    private static final int OVERLAY_APP_BLOCK =
+            OverlaySafety.OVERLAY_APP_BLOCK;
+    private static final int OVERLAY_SEARCH =
+            OverlaySafety.OVERLAY_SEARCH;
 
     /** Flip to true for on-device diagnosis; never user-facing. */
     private static final boolean DEBUG_LOG = false;
@@ -274,22 +280,33 @@ public class GateService extends AccessibilityService {
     @Override public void onInterrupt() {}
 
     /**
-     * BACK while an overlay is up = leave to home (Reels popup:
-     * back in-app). State persists, so re-opening re-shows the
-     * gate/popup — that is correct. No overlay = keys untouched.
-     * If key filtering ever fails on a device, BACK falls through to
-     * the guarded app, which exits/navigates and the resulting
-     * foreground change dismisses the overlay — never a trap.
+     * System BACK while any popup is up does exactly what that
+     * popup's exit button does (OverlaySafety.backActionForOverlay):
+     * Reels/Search popups go back inside the app, same as their
+     * "Go back" button; gate/block popups go home, same as their
+     * "Go home" button — backing into the app there would bypass
+     * the gate / 45-minute block. Only BACK is intercepted; Home
+     * and Recents are never touched and stay native, and the
+     * overlay never covers the system navigation bar. Acts on
+     * key-down (first press only) so button and gesture navigation
+     * both respond instantly on every OEM. No overlay = keys
+     * untouched. If key filtering ever fails on a device, BACK
+     * falls through to the guarded app, which exits/navigates and
+     * the resulting foreground change dismisses the overlay —
+     * never a trap.
      */
     @Override
     public boolean onKeyEvent(KeyEvent event) {
-        if (overlayRoot != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (event.getAction() == KeyEvent.ACTION_UP) {
-                if (overlayKind == OVERLAY_REELS
-                        || overlayKind == OVERLAY_SEARCH) {
+        if (overlayRoot != null
+                && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && event.getRepeatCount() == 0) {
+                if (OverlaySafety.backActionForOverlay(overlayKind)
+                        == OverlaySafety.BACK_GO_BACK_IN_APP) {
                     goBackFromReels();
+                } else {
+                    goHome();
                 }
-                else goHome();
             }
             return true;
         }

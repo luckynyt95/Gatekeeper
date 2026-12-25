@@ -1,1 +1,1 @@
-Search/Explore grid is covered in non-scrolling Instagram sessions while searching stays usable. Instagram sessions and daily scrolling cap at 20 minutes.
+Search/Explore grid is covered in non-scrolling Instagram sessions while searching stays usable. Instagram sessions and daily scrolling cap at 20 minutes. System back mirrors each popup exit; home and recents stay native.

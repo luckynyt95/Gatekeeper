@@ -41,6 +41,35 @@ final class OverlaySafety {
     static final int DISMISS_WRONG_FOREGROUND = 1;
     static final int DISMISS_STALE = 2;
 
+    // Overlay kinds (single source; GateService mirrors these).
+    static final int OVERLAY_NONE = 0;
+    static final int OVERLAY_GATE = 1;
+    static final int OVERLAY_CELEBRATE = 2;
+    static final int OVERLAY_REELS = 3;
+    static final int OVERLAY_APP_BLOCK = 4;
+    static final int OVERLAY_SEARCH = 5;
+
+    // What the system BACK key does while a popup is up.
+    static final int BACK_GO_BACK_IN_APP = 0;
+    static final int BACK_GO_HOME = 1;
+
+    /**
+     * System BACK mirrors each popup's own exit button, on every
+     * popup: Reels/Search popups have "Go back", so BACK goes back
+     * inside the app; the gate and whole-app block have no in-app
+     * exit (backing into the app would bypass the gate / 45-minute
+     * block), so BACK does what their "Go home" does. Home and
+     * Recents are never intercepted — they stay native. Unknown
+     * kinds fail safe toward home, never toward a trap.
+     */
+    static int backActionForOverlay(int overlayKind) {
+        if (overlayKind == OVERLAY_REELS
+                || overlayKind == OVERLAY_SEARCH) {
+            return BACK_GO_BACK_IN_APP;
+        }
+        return BACK_GO_HOME;
+    }
+
     /**
      * Watchdog decision, evaluated every WATCHDOG_INTERVAL_MS.
      *

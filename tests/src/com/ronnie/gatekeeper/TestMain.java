@@ -630,6 +630,35 @@ public class TestMain {
                     !OverlaySafety.isEscapeCorner(10, H / 2, W, H, C));
             check("zero size never escape",
                     !OverlaySafety.isEscapeCorner(0, 0, 0, 0, C));
+
+            // System BACK mirrors each popup's exit button.
+            eq("back: Reels popup -> go back in app",
+                    OverlaySafety.backActionForOverlay(
+                            OverlaySafety.OVERLAY_REELS),
+                    OverlaySafety.BACK_GO_BACK_IN_APP);
+            eq("back: Search cover -> go back in app",
+                    OverlaySafety.backActionForOverlay(
+                            OverlaySafety.OVERLAY_SEARCH),
+                    OverlaySafety.BACK_GO_BACK_IN_APP);
+            eq("back: gate -> go home (no gate bypass)",
+                    OverlaySafety.backActionForOverlay(
+                            OverlaySafety.OVERLAY_GATE),
+                    OverlaySafety.BACK_GO_HOME);
+            eq("back: app block -> go home (no block bypass)",
+                    OverlaySafety.backActionForOverlay(
+                            OverlaySafety.OVERLAY_APP_BLOCK),
+                    OverlaySafety.BACK_GO_HOME);
+            eq("back: celebrate -> go home",
+                    OverlaySafety.backActionForOverlay(
+                            OverlaySafety.OVERLAY_CELEBRATE),
+                    OverlaySafety.BACK_GO_HOME);
+            eq("back: none/unknown -> go home, never trap",
+                    OverlaySafety.backActionForOverlay(
+                            OverlaySafety.OVERLAY_NONE),
+                    OverlaySafety.BACK_GO_HOME);
+            eq("back: unknown kind -> go home, never trap",
+                    OverlaySafety.backActionForOverlay(999),
+                    OverlaySafety.BACK_GO_HOME);
         }
 
         // ---- v3.2: Reels/Shorts structure detection (fake trees)
