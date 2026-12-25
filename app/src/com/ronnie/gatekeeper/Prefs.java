@@ -76,12 +76,12 @@ final class Prefs {
     // The whole rulebook, in numbers.
     /** Scrolling choices, exactly these chips. */
     static final int[] SESSION_OPTIONS_MIN = {5, 10, 15, 20};
-    /** Instagram Message/Story + Post/create choices: max 30 minutes. */
-    static final int[] IG_REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20, 30};
+    /** Instagram choices: max 20 minutes for every intention. */
+    static final int[] IG_REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20};
     /** YouTube Specific/Learn choices: max 45 minutes. */
     static final int[] REAL_SESSION_OPTIONS_MIN = {5, 10, 15, 20, 30, 45};
     static final int SCROLL_SESSION_MAX_MIN = 20;
-    static final int IG_REAL_SESSION_MAX_MIN = 30;
+    static final int IG_REAL_SESSION_MAX_MIN = 20;
     static final int REAL_SESSION_MAX_MIN = 45;
     /** Preselected Message/Story + Post/create (YT: Specific/Learn) time. */
     static final int DEFAULT_REAL_SESSION_MIN = 30;
@@ -89,8 +89,15 @@ final class Prefs {
     static final int APP_BLOCK_MIN = 45;
     /** Default daily scrolling cap; he can choose 0/20/30 per app. */
     static final int SCROLL_DAY_CAP_MIN = 20;
-    /** Daily scrolling cap choices, per app (v4.1). 0 = off. */
+    /** Daily scrolling cap choices. 0 = off. Instagram caps
+     *  at 20 minutes a day; YouTube keeps 0/20/30. */
+    static final int[] IG_SCROLL_CAP_OPTIONS_MIN = {0, 10, 20};
     static final int[] SCROLL_CAP_OPTIONS_MIN = {0, 20, 30};
+
+    static int[] scrollCapOptionsFor(int app) {
+        return app == APP_INSTAGRAM
+                ? IG_SCROLL_CAP_OPTIONS_MIN : SCROLL_CAP_OPTIONS_MIN;
+    }
     /** v4.3: once chosen, the cap locks for 24 hours (per app). */
     static final long CAP_CHANGE_COOLDOWN_MS = 24L * 60 * 60_000L;
     /** What the short-form feed is called in each app. */
@@ -106,6 +113,33 @@ final class Prefs {
         migrateToV36();
         migrateToV37();
         migrateToV38();
+        migrateInstagramSessionCap();
+    }
+
+    /** Instagram sessions cap at 20 minutes for every choice. */
+    private void migrateInstagramSessionCap() {
+        if (sp.getBoolean("ig_session_cap_20", false)) return;
+        SharedPreferences.Editor ed = sp.edit()
+                .putBoolean("ig_session_cap_20", true)
+                .remove("diagnostics_until_ms");
+        int app = APP_INSTAGRAM;
+        if (sp.getInt(stateKey(app, "scroll_cap_min"), 20) > 20) {
+            ed.putInt(stateKey(app, "scroll_cap_min"), 20);
+        }
+        if (sp.getInt(stateKey(app, "last_real_minutes"), 0) > 20) {
+            ed.putInt(stateKey(app, "last_real_minutes"), 20);
+        }
+        if (sp.getBoolean(stateKey(app, "session_active"), false)
+                && sp.getLong(stateKey(app,
+                        "session_remaining_ms"), 0) > 20 * 60_000L) {
+            ed.putLong(stateKey(app, "session_remaining_ms"),
+                    20 * 60_000L);
+            if (sp.getInt(stateKey(app,
+                    "session_planned_min"), 0) > 20) {
+                ed.putInt(stateKey(app, "session_planned_min"), 20);
+            }
+        }
+        ed.commit();
     }
 
     static int appForPackage(String pkg) {
@@ -269,16 +303,6 @@ final class Prefs {
         sp.edit().putBoolean("battery_exemption_asked", true).apply();
     }
 
-    // Diagnostic capture window (user-started, auto-expires).
-    long diagnosticsUntilMs() {
-        return sp.getLong("diagnostics_until_ms", 0);
-    }
-    void setDiagnosticsUntilMs(long untilMs) {
-        sp.edit().putLong("diagnostics_until_ms", untilMs).apply();
-    }
-    boolean diagnosticsOn(long nowMs) {
-        return diagnosticsUntilMs() > nowMs;
-    }
 
     /**
      * Pure parse of Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
@@ -382,7 +406,8 @@ final class Prefs {
     }
 
     /**
-     * Daily scrolling cap for one app: 0, 20 or 30 minutes
+     * Daily scrolling cap for one app: Instagram 0, 10 or 20
+     * minutes; YouTube 0, 20 or 30 minutes
      * (default 20), chosen in the dashboard, persisted per app.
      * Applies from the moment it changes: lowering it below
      * today's used scrolling blocks Reels/Shorts till midnight;
@@ -397,7 +422,7 @@ final class Prefs {
     int scrollCapMin(int app) {
         int v = sp.getInt(stateKey(app, "scroll_cap_min"),
                 SCROLL_DAY_CAP_MIN);
-        for (int opt : SCROLL_CAP_OPTIONS_MIN) if (opt == v) return v;
+        for (int opt : scrollCapOptionsFor(app)) if (opt == v) return v;
         return SCROLL_DAY_CAP_MIN;
     }
 
@@ -420,7 +445,7 @@ final class Prefs {
      */
     boolean setScrollCapMin(int app, int minutes, long nowMs) {
         boolean valid = false;
-        for (int opt : SCROLL_CAP_OPTIONS_MIN) {
+        for (int opt : scrollCapOptionsFor(app)) {
             if (opt == minutes) valid = true;
         }
         if (!valid) return false;
@@ -438,7 +463,7 @@ final class Prefs {
                 INTENT_FIRST), 0, 2);
     }
     /** Options for an app + intention. Instagram real reasons
-     *  cap at 30 minutes; YouTube real reasons cap at 45. */
+     *  cap at 20 minutes; YouTube real reasons cap at 45. */
     static int[] optionsFor(int app, int intention) {
         if (intention == INTENT_SCROLL) return SESSION_OPTIONS_MIN;
         return app == APP_INSTAGRAM
@@ -460,7 +485,8 @@ final class Prefs {
                 ? "last_minutes" : "last_real_minutes");
         int v = sp.getInt(key, 0);
         for (int opt : optionsFor(app, intention)) if (opt == v) return v;
-        return intention == INTENT_SCROLL ? 10 : DEFAULT_REAL_SESSION_MIN;
+        return intention == INTENT_SCROLL ? 10
+                : app == APP_INSTAGRAM ? 20 : DEFAULT_REAL_SESSION_MIN;
     }
 
     void recordLastChoice(int app, int intention, int minutes) {
@@ -572,7 +598,7 @@ final class Prefs {
      * during the whole-app block. Scrolling also clamps to the
      * 20-minute session cap and today's remaining scrolling
      * budget (zero after the daily scrolling cap). Real reasons
-     * clamp to 30 minutes on Instagram, 45 on YouTube,
+     * clamp to 20 minutes on Instagram, 45 on YouTube,
      * and have no daily cap.
      */
     long maxSessionMs(int app, int intention, long nowMs) {
@@ -636,7 +662,7 @@ final class Prefs {
      * picks a time: scrolling clamps to 20 minutes and today's
      * remaining scrolling budget (refused during the whole-app
      * block / after the daily scrolling cap); real reasons clamp
-     * to 30 minutes on Instagram, 45 on YouTube, with
+     * to 20 minutes on Instagram, 45 on YouTube, with
      * no daily cap.
      */
     boolean startSessionMs(int app, int intention, long durationMs,

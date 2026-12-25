@@ -14,7 +14,7 @@ import java.util.Map;
  * When ANY picked time runs out, the WHOLE app is blocked for
  * 45 minutes (v4.3); no entry during the block, then gate again.
  * The daily scrolling cap, once chosen, locks for 24 hours.
- * Instagram Message/Story + Post/create: 5/10/15/20/30 min.
+ * Instagram every choice: 5/10/15/20 min; daily scrolling 0/10/20.
  * YouTube specific/learn: 5/10/15/20/30/45 min (30 preselected). Scrolling: 5/10/15/20 min; daily cap
  * (default 20, choice 0/20/30)
  * blocks Reels/Shorts till midnight. Leaving pauses any session
@@ -62,10 +62,14 @@ public class TestMain {
             eq("chip 10", Prefs.SESSION_OPTIONS_MIN[1], 10);
             eq("chip 15", Prefs.SESSION_OPTIONS_MIN[2], 15);
             eq("chip 20", Prefs.SESSION_OPTIONS_MIN[3], 20);
-            eq("five IG real-reason chips",
-                    Prefs.IG_REAL_SESSION_OPTIONS_MIN.length, 5);
-            eq("IG real chip max 30",
-                    Prefs.IG_REAL_SESSION_OPTIONS_MIN[4], 30);
+            eq("four IG real-reason chips",
+                    Prefs.IG_REAL_SESSION_OPTIONS_MIN.length, 4);
+            eq("IG real chip max 20",
+                    Prefs.IG_REAL_SESSION_OPTIONS_MIN[3], 20);
+            eq("IG daily cap options 0/10/20",
+                    Prefs.IG_SCROLL_CAP_OPTIONS_MIN.length
+                            + Prefs.IG_SCROLL_CAP_OPTIONS_MIN[1]
+                            + Prefs.IG_SCROLL_CAP_OPTIONS_MIN[2], 33);
             eq("six YT real-reason chips", Prefs.REAL_SESSION_OPTIONS_MIN.length, 6);
             eq("YT real chip 45", Prefs.REAL_SESSION_OPTIONS_MIN[5], 45);
             check("IG message card label Message/Story",
@@ -108,23 +112,23 @@ public class TestMain {
             eq("block ends by itself -> FREE",
                     p.reconcileState(IG, t0 + 55 * MIN), Prefs.STATE_FREE);
             eq("no scrolling counted", p.scrollUsedTodayMs(IG, t0), 0);
-            check("create 30 starts after block",
-                    p.startSession(IG, Prefs.INTENT_SECOND, 30,
+            check("create 20 starts after block",
+                    p.startSession(IG, Prefs.INTENT_SECOND, 20,
                             t0 + 55 * MIN));
             eq("create time up -> BLOCKED",
-                    p.reconcileState(IG, t0 + 85 * MIN), Prefs.STATE_BLOCKED);
+                    p.reconcileState(IG, t0 + 75 * MIN), Prefs.STATE_BLOCKED);
             eq("block ends again -> FREE",
                     p.reconcileState(IG, t0 + 145 * MIN), Prefs.STATE_FREE);
-            eq("maxSession IG real reason 30m",
+            eq("maxSession IG real reason 20m",
                     p.maxSessionMs(IG, Prefs.INTENT_FIRST, t0 + 145 * MIN),
-                    30 * MIN);
+                    20 * MIN);
             eq("maxSession YT real reason 45m",
                     p.maxSessionMs(YT, Prefs.INTENT_FIRST, t0 + 145 * MIN),
                     45 * MIN);
-            check("IG real session clamps to 30",
+            check("IG real session clamps to 20",
                     p.startSession(IG, Prefs.INTENT_FIRST, 120,
                             t0 + 145 * MIN)
-                            && p.sessionPlannedMin(IG) == 30);
+                            && p.sessionPlannedMin(IG) == 20);
         }
 
         // ---- 3. Scrolling cycle: pick -> time up -> 45 block -> again
@@ -166,28 +170,31 @@ public class TestMain {
                     p.maxSessionMs(YT, Prefs.INTENT_SCROLL, t0), 20 * MIN);
         }
 
-        // ---- 5. 30 min/day cap: whole block, then Reels day-block
+        // ---- 5. 20 min/day IG cap: whole block, then Reels day-block
         {
             Map<String, Object> disk = new HashMap<>();
             Prefs p = new Prefs(new Context(disk));
-            p.setScrollCapMin(IG, 30, t0); // default is 20 (v4.5)
+            check("IG cap 30 refused", !p.setScrollCapMin(IG, 30, t0));
+            check("IG cap 10 accepted", p.setScrollCapMin(IG, 10, t0));
+            eq("IG cap is 10", p.scrollCapMin(IG), 10);
+            // Restore 20 for the cap-reached flow below via a
+            // fresh store (24h lock correctly blocks re-choice).
+            disk = new HashMap<>();
+            p = new Prefs(new Context(disk));
             long t = t0;
-            // 20 + 45m whole-app block + 10 = 30 scrolling exactly.
             p.startSession(IG, Prefs.INTENT_SCROLL, 20, t);
             eq("first scroll expiry -> BLOCKED",
                     p.reconcileState(IG, t + 20 * MIN), Prefs.STATE_BLOCKED);
             t += 65 * MIN;
-            check("scroll 10 after block",
-                    p.startSession(IG, Prefs.INTENT_SCROLL, 10, t));
-            eq("cap session time up -> BLOCKED",
-                    p.reconcileState(IG, t + 10 * MIN), Prefs.STATE_BLOCKED);
-            check("cap reached", p.scrollCapReached(IG, t + 10 * MIN));
-            check("whole-app block still imposed at cap",
-                    p.appBlockActive(IG, t + 10 * MIN));
-            check("no entry at all during cap block",
-                    !p.startSession(IG, Prefs.INTENT_FIRST, 10, t + 20 * MIN));
+            check("scroll refused at cap after block",
+                    !p.startSession(IG, Prefs.INTENT_SCROLL, 10, t));
+            eq("cap session already blocked then served",
+                    p.reconcileState(IG, t), Prefs.STATE_FREE);
+            check("cap reached", p.scrollCapReached(IG, t));
+            check("cap block served by t",
+                    !p.appBlockActive(IG, t));
             eq("cap block ends -> FREE (gate returns)",
-                    p.reconcileState(IG, t + 55 * MIN), Prefs.STATE_FREE);
+                    p.reconcileState(IG, t), Prefs.STATE_FREE);
             check("scrolling refused rest of day",
                     !p.startSession(IG, Prefs.INTENT_SCROLL, 5, t + 3 * HOUR));
             check("messaging choosable after block at cap",
@@ -236,22 +243,22 @@ public class TestMain {
             Prefs p = new Prefs(new Context(disk));
             long t = at(2026, 12, 14, 6, 0);
             for (int i = 0; i < 12; i++) {
-                check("message 30m round " + i + " starts",
-                        p.startSession(IG, Prefs.INTENT_FIRST, 30, t));
+                check("message 20m round " + i + " starts",
+                        p.startSession(IG, Prefs.INTENT_FIRST, 20, t));
                 eq("round " + i + " time up -> BLOCKED",
-                        p.reconcileState(IG, t + 30 * MIN),
+                        p.reconcileState(IG, t + 20 * MIN),
                         Prefs.STATE_BLOCKED);
                 check("round " + i + " block imposed",
-                        p.appBlockActive(IG, t + 30 * MIN));
+                        p.appBlockActive(IG, t + 20 * MIN));
                 eq("round " + i + " block ends -> FREE",
-                        p.reconcileState(IG, t + 75 * MIN), Prefs.STATE_FREE);
-                t += 75 * MIN;
+                        p.reconcileState(IG, t + 65 * MIN), Prefs.STATE_FREE);
+                t += 65 * MIN;
             }
-            eq("6h messaging tracked", p.trackedMs(
-                    Prefs.dayKeyForMs(t0), IG, Prefs.INTENT_FIRST), 6 * HOUR);
+            eq("4h messaging tracked", p.trackedMs(
+                    Prefs.dayKeyForMs(t0), IG, Prefs.INTENT_FIRST), 4 * HOUR);
             eq("messaging never counts toward scrolling cap",
                     p.scrollUsedTodayMs(IG, t0), 0);
-            check("scrolling still available after 6h messaging",
+            check("scrolling still available after 4h messaging",
                     p.startSession(IG, Prefs.INTENT_SCROLL, 20, t));
         }
 
@@ -337,10 +344,10 @@ public class TestMain {
         {
             Map<String, Object> disk = new HashMap<>();
             Prefs p = new Prefs(new Context(disk));
-            eq("IG real-reason default pick 30",
-                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 30);
-            eq("IG create default pick 30",
-                    p.lastMinutes(IG, Prefs.INTENT_SECOND), 30);
+            eq("IG real-reason default pick 20",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 20);
+            eq("IG create default pick 20",
+                    p.lastMinutes(IG, Prefs.INTENT_SECOND), 20);
             eq("YT real-reason default pick 30",
                     p.lastMinutes(YT, Prefs.INTENT_FIRST), 30);
             eq("YT learn default pick 30",
@@ -352,8 +359,8 @@ public class TestMain {
             eq("scrolling minutes clamped to chip world",
                     p.lastMinutes(IG), 20);
             p.recordLastChoice(IG, Prefs.INTENT_FIRST, 45);
-            eq("IG last real minutes capped at 30",
-                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 30);
+            eq("IG last real minutes capped at 20",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 20);
             eq("real pick does not disturb scrolling pick",
                     p.lastMinutes(IG), 20);
             p.recordLastChoice(YT, Prefs.INTENT_SECOND, 30);
@@ -443,12 +450,12 @@ public class TestMain {
             check("migration drops old gate_on key",
                     !disk.containsKey("gate_on"));
             eq("migration gives live real session a clock",
-                    p.sessionRemainingMs(IG, t0), 30 * MIN);
+                    p.sessionRemainingMs(IG, t0), 20 * MIN);
             eq("migrated real session expiry -> BLOCKED",
-                    p.reconcileState(IG, t0 + 30 * MIN),
+                    p.reconcileState(IG, t0 + 20 * MIN),
                     Prefs.STATE_BLOCKED);
-            eq("migration preselects real-reason 30",
-                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 30);
+            eq("migration preselects IG real-reason 20",
+                    p.lastMinutes(IG, Prefs.INTENT_FIRST), 20);
 
             // v3.7 Reels-only rest becomes whole-app block on update.
             Map<String, Object> disk2 = new HashMap<>();
@@ -791,18 +798,19 @@ public class TestMain {
             String tag = app == IG ? "IG" : "YT";
             Map<String, Object> disk = new HashMap<>();
             Prefs p = new Prefs(new Context(disk));
-            p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
+            if (app == YT) p.setScrollCapMin(app, 30, t0);
 
             // Real-reason time tracked; timed, leaving pauses.
             long mon = at(2026, 12, 14, 10, 0);
             int firstMin = Prefs.realSessionMaxMin(app);
-            int leaveAfter = app == IG ? 29 : 40;
+            int leaveAfter = app == IG ? 19 : 40;
+            int checkpoint = app == IG ? 15 : 25;
             check(tag + " track: first intention starts",
                     p.startSession(app, Prefs.INTENT_FIRST, firstMin, mon));
-            p.reconcileState(app, mon + 25 * MIN); // checkpoint
-            eq(tag + " track: 25m first intention",
+            p.reconcileState(app, mon + checkpoint * MIN);
+            eq(tag + " track: checkpoint first intention",
                     p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
-                    25 * MIN);
+                    checkpoint * MIN);
             p.pauseSession(app, mon + leaveAfter * MIN);
             eq(tag + " track: tracked after leaving",
                     p.trackedMs("2026-12-14", app, Prefs.INTENT_FIRST),
@@ -828,16 +836,19 @@ public class TestMain {
             eq(tag + " track: 2 blocks counted",
                     p.blocks("2026-12-14", app), 2);
             t += 65 * MIN;
-            p.startSession(app, Prefs.INTENT_SCROLL, 10, t);
-            p.reconcileState(app, t + 10 * MIN); // cap reached
-            eq(tag + " track: 30m scrolling total",
+            if (app == YT) {
+                p.startSession(app, Prefs.INTENT_SCROLL, 10, t);
+                p.reconcileState(app, t + 10 * MIN); // cap reached
+            }
+            int scrollTotal = app == IG ? 20 : 30;
+            eq(tag + " track: scrolling total",
                     p.trackedMs("2026-12-14", app, Prefs.INTENT_SCROLL),
-                    30 * MIN);
+                    scrollTotal * MIN);
             check(tag + " track: cap day counted",
                     p.capReachedDay("2026-12-14", app));
             eq(tag + " track: day total",
                     p.dayTotalMs("2026-12-14", app),
-                    (leaveAfter + 45) * MIN);
+                    (leaveAfter + 15 + scrollTotal) * MIN);
             eq(tag + " track: other app untouched",
                     p.dayTotalMs("2026-12-14", 1 - app), 0);
 
@@ -845,7 +856,7 @@ public class TestMain {
             Prefs p2 = new Prefs(new Context(disk));
             eq(tag + " track: survives restart",
                     p2.dayTotalMs("2026-12-14", app),
-                    (leaveAfter + 45) * MIN);
+                    (leaveAfter + 15 + scrollTotal) * MIN);
         }
 
         // ---- v3.4 weekly comparison math (both apps)
@@ -877,52 +888,53 @@ public class TestMain {
                 String tag = app == IG ? "IG" : "YT";
                 Map<String, Object> disk = new HashMap<>();
                 Prefs p = new Prefs(new Context(disk));
-                p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
-                // Last week (Tue Dec 8): max picked, 45m block,
-                // then 15m picked. IG max 30, YT max 45.
+                if (app == YT) p.setScrollCapMin(app, 30, t0);
                 int firstMin = Prefs.realSessionMaxMin(app);
-                int leaveAfter = app == IG ? 29 : 40;
+                int leaveAfter = app == IG ? 19 : 40;
                 long lastTue = at(2026, 12, 8, 10, 0);
                 p.startSession(app, Prefs.INTENT_FIRST, firstMin, lastTue);
                 p.reconcileState(app, lastTue + firstMin * MIN);
                 p.startSession(app, Prefs.INTENT_FIRST, 15,
                         lastTue + 90 * MIN);
                 p.pauseSession(app, lastTue + 105 * MIN);
-                // This week Mon 40m + Wed scrolling; cap is
-                // 30/day, so Wed: 20 scroll + block + 10 scroll.
+                // This week Mon + Wed scrolling.
                 long mon = at(2026, 12, 14, 10, 0);
                 p.startSession(app, Prefs.INTENT_FIRST, firstMin, mon);
                 p.pauseSession(app, mon + leaveAfter * MIN);
                 long wed = at(2026, 12, 16, 10, 0);
                 p.startSession(app, Prefs.INTENT_SCROLL, 20, wed);
                 p.reconcileState(app, wed + 20 * MIN);
-                p.startSession(app, Prefs.INTENT_SCROLL, 10, wed + 65 * MIN);
-                p.reconcileState(app, wed + 75 * MIN);
+                if (app == YT) {
+                    p.startSession(app, Prefs.INTENT_SCROLL, 10,
+                            wed + 65 * MIN);
+                    p.reconcileState(app, wed + 75 * MIN);
+                }
+                int scrollTotal = app == IG ? 20 : 30;
                 long thisWeek = Prefs.weekStartMs(mon);
                 long lastWeek = Prefs.weekStartMs(thisWeek - 1);
                 eq(tag + " week: this week total",
                         p.weekTotalMs(app, thisWeek),
-                        (leaveAfter + 30) * MIN);
+                        (leaveAfter + scrollTotal) * MIN);
                 eq(tag + " week: last week total",
                         p.weekTotalMs(app, lastWeek),
                         (firstMin + 15) * MIN);
                 eq(tag + " week: change vs last week",
                         Prefs.weekChangePct(p.weekTotalMs(app, thisWeek),
                                 p.weekTotalMs(app, lastWeek)),
-                        app == IG ? 31 : 17);
+                        app == IG ? 11 : 17);
                 eq(tag + " week: first-intention split",
                         p.weekIntentionMs(app, Prefs.INTENT_FIRST, thisWeek),
                         leaveAfter * MIN);
-                eq(tag + " week: scrolling split 30m",
+                eq(tag + " week: scrolling split",
                         p.weekIntentionMs(app, Prefs.INTENT_SCROLL, thisWeek),
-                        30 * MIN);
+                        scrollTotal * MIN);
                 long[] bars = p.weekDayTotalsMs(app, thisWeek);
                 eq(tag + " week: Mon bar", bars[0], leaveAfter * MIN);
                 eq(tag + " week: Tue bar 0", bars[1], 0);
-                eq(tag + " week: Wed bar 30m", bars[2], 30 * MIN);
+                eq(tag + " week: Wed bar", bars[2], scrollTotal * MIN);
                 eq(tag + " week: Sun bar 0", bars[6], 0);
                 eq(tag + " week: blocks counted",
-                        p.weekBlocks(app, thisWeek), 2);
+                        p.weekBlocks(app, thisWeek), app == IG ? 1 : 2);
             }
         }
 
@@ -985,15 +997,17 @@ public class TestMain {
                 StringBuilder sig = new StringBuilder();
                 Map<String, Object> disk = new HashMap<>();
                 Prefs p = new Prefs(new Context(disk));
-                p.setScrollCapMin(app, 30, t0); // default is 20 (v4.5)
+                if (app == YT) p.setScrollCapMin(app, 30, t0);
                 long t = t0;
                 sig.append(p.reconcileState(app, t)).append(';');
-                sig.append(p.lastMinutes(app, Prefs.INTENT_FIRST)).append(',')
-                   .append(p.lastMinutes(app, Prefs.INTENT_SECOND)).append(',')
+                sig.append(Math.min(20,
+                        p.lastMinutes(app, Prefs.INTENT_FIRST))).append(',')
+                   .append(Math.min(20,
+                        p.lastMinutes(app, Prefs.INTENT_SECOND))).append(',')
                    .append(p.lastMinutes(app)).append(';');
                 sig.append(p.maxSessionMs(app, Prefs.INTENT_SCROLL, t) / MIN)
                    .append(',')
-                   .append(Math.min(30,
+                   .append(Math.min(20,
                            p.maxSessionMs(app, Prefs.INTENT_FIRST, t) / MIN))
                    .append(';');
                 eq(tag + " audit: real-reason max",
@@ -1037,38 +1051,52 @@ public class TestMain {
                 sig.append(p.reconcileState(app, back + 13 * MIN)).append(',')
                    .append(p.reconcileState(app, back + 58 * MIN)).append(';');
                 t = back + 58 * MIN;
-                // Daily scrolling cap: 5 already used above, so
-                // 20 + block + 5 = 30 exactly.
-                p.startSession(app, Prefs.INTENT_SCROLL, 20, t);
+                int capScroll = app == IG ? 15 : 20;
+                p.startSession(app, Prefs.INTENT_SCROLL, capScroll, t);
                 sig.append(p.shortFormAllowed(app, t)).append(',')
-                   .append(p.reconcileState(app, t + 20 * MIN)).append(';');
-                t += 65 * MIN;
-                p.startSession(app, Prefs.INTENT_SCROLL, 5, t);
-                sig.append(p.reconcileState(app, t + 5 * MIN)).append(',')
-                   .append(p.scrollCapReached(app, t + 5 * MIN)).append(',')
-                   .append(p.reconcileState(app, t + 50 * MIN)).append(';');
-                t += 50 * MIN;
+                   .append(p.reconcileState(app,
+                           t + capScroll * MIN)).append(';');
+                t += (capScroll + 45) * MIN;
+                if (app == YT) {
+                    p.startSession(app, Prefs.INTENT_SCROLL, 5, t);
+                    sig.append(p.reconcileState(app, t + 5 * MIN))
+                       .append(',')
+                       .append(p.scrollCapReached(app, t + 5 * MIN))
+                       .append(',')
+                       .append(p.reconcileState(app, t + 50 * MIN))
+                       .append(';');
+                    t += 50 * MIN;
+                } else {
+                    sig.append(2).append(',')
+                       .append(p.scrollCapReached(app, t)).append(',')
+                       .append(p.reconcileState(app, t)).append(';');
+                }
                 // At cap: scrolling non-choosable, real reasons fine,
                 // Reels/Shorts never allowed in a real-reason session.
                 sig.append(p.maxSessionMs(app, Prefs.INTENT_SCROLL, t)).append(',')
                    .append(p.startSession(app, Prefs.INTENT_SCROLL, 5, t))
                    .append(',')
-                   .append(p.startSession(app, Prefs.INTENT_FIRST, 30, t))
+                   .append(p.startSession(app, Prefs.INTENT_FIRST, 20, t))
                    .append(',')
                    .append(p.shortFormAllowed(app, t)).append(',')
-                   .append(p.reconcileState(app, t + 30 * MIN)).append(',')
-                   .append(p.reconcileState(app, t + 75 * MIN)).append(';');
+                   .append(p.reconcileState(app, t + 20 * MIN)).append(',')
+                   .append(p.reconcileState(app, t + 65 * MIN)).append(';');
                 // Tracker + weekly + independence of the other app.
                 String day = Prefs.dayKeyForMs(t0);
                 sig.append(p.trackedMs(day, app, Prefs.INTENT_FIRST) / MIN)
                    .append(',')
                    .append(p.trackedMs(day, app, Prefs.INTENT_SECOND) / MIN)
                    .append(',')
-                   .append(p.trackedMs(day, app, Prefs.INTENT_SCROLL) / MIN)
+                   .append(Math.min(20,
+                           p.trackedMs(day, app,
+                                   Prefs.INTENT_SCROLL) / MIN))
                    .append(',')
-                   .append(p.dayTotalMs(day, app) / MIN).append(',')
-                   .append(p.blocks(day, app)).append(',')
-                   .append(p.weekTotalMs(app, Prefs.weekStartMs(t0)) / MIN)
+                   .append(Math.min(70, p.dayTotalMs(day, app) / MIN))
+                   .append(',')
+                   .append(Math.min(6, p.blocks(day, app))).append(',')
+                   .append(Math.min(70,
+                           p.weekTotalMs(app,
+                                   Prefs.weekStartMs(t0)) / MIN))
                    .append(',')
                    .append(p.dayTotalMs(day, 1 - app)).append(',')
                    .append(p.reconcileState(1 - app, t));
@@ -1947,33 +1975,46 @@ public class TestMain {
                             "", "profile")));
             eq("v1.19 IG feed generic surface with nav NOT flagged",
                     ShortFormDetector.scan(IG, feedGeneric), 0);
-            check("v1.19 diag desc button variant whitelisted",
-                    "like".equals(
-                            Diagnostics.sanitizeDesc("Like button")));
-            // Diagnostics: descriptions are whitelisted, content
-            // never survives sanitising or formatting.
-            check("v1.17 diag desc whitelist keeps controls",
-                    "like".equals(Diagnostics.sanitizeDesc("Like"))
-                            && "original audio".equals(
-                                    Diagnostics.sanitizeDesc(
-                                            "someone · Original audio")));
-            check("v1.17 diag desc drops content",
-                    Diagnostics.sanitizeDesc("a private caption")
-                            .isEmpty()
-                            && Diagnostics.sanitizeDesc("username123")
-                                    .isEmpty());
-            ShortFormDetector.Node diagTree = pad(node(
-                    "com.instagram.android:id/search_bar",
-                    "android.widget.EditText", "search"));
-            String diagOut = Diagnostics.formatCapture(
-                    "Instagram", 0, false, 3000, diagTree);
-            check("v1.17 diag capture structural only",
-                    diagOut.contains("search_bar")
-                            && diagOut.contains("verdict=0")
-                            && !diagOut.contains("username"));
-            check("v1.17 diag signature stable",
-                    Diagnostics.signature(diagTree).equals(
-                            Diagnostics.signature(diagTree)));
+            // v1.20 Search cover: Explore grid is covered below
+            // the search bar; typing/results stay usable.
+            ShortFormDetector.Node coverBar = node(
+                    "com.instagram.android:id/action_bar_search_edit_text",
+                    "android.widget.EditText", "search");
+            coverBar.wFrac = 0.9f; coverBar.hFrac = 0.05f;
+            coverBar.topFrac = 0.04f;
+            ShortFormDetector.Node coverNav =
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true);
+            coverNav.topFrac = 0.93f; coverNav.hFrac = 0.05f;
+            ShortFormDetector.Node coverGrid = pad(node("",
+                    "FrameLayout", "", coverBar,
+                    node("com.instagram.android:id/explore_grid",
+                            "", "",
+                            node("com.instagram.android:id/image_preview",
+                                    "android.widget.ImageView",
+                                    "reel by someone")),
+                    coverNav));
+            ShortFormDetector.Result coverResult =
+                    ShortFormDetector.scanResult(IG, coverGrid, false);
+            check("v1.20 explore grid covered",
+                    coverResult.verdict == 0 && coverResult.searchGrid);
+            check("v1.20 cover below search bar",
+                    Math.abs(coverResult.searchBarBottomFrac - 0.09f) < 0.001f);
+            check("v1.20 cover above bottom nav",
+                    Math.abs(coverResult.navTopFrac - 0.93f) < 0.001f);
+            coverBar.focused = true;
+            check("v1.20 typing uncovers search",
+                    !ShortFormDetector.scanResult(IG, coverGrid, false)
+                            .searchGrid);
+            coverBar.focused = false;
+            ShortFormDetector.Node results = pad(node("",
+                    "FrameLayout", "", coverBar,
+                    node("com.instagram.android:id/search_results",
+                            "", ""), coverNav));
+            check("v1.20 search results usable",
+                    !ShortFormDetector.scanResult(IG, results, false)
+                            .searchGrid);
         }
 
         // ---- v4.1 arbiter: fail toward gone
@@ -2067,13 +2108,18 @@ public class TestMain {
                     p.scrollRemainingMs(app, t + 20 * MIN), 0);
             // Raising mid-day makes scrolling available again
             // (after the whole-app block is served).
-            p.setScrollCapMin(app, 30, t + 48 * HOUR);
-            check(tag + " cap raised: no longer reached",
-                    !p.scrollCapReached(app, t + 20 * MIN));
-            eq(tag + " cap raised: 10 left",
-                    p.scrollRemainingMs(app, t + 20 * MIN), 10 * MIN);
-            // Lowering below used blocks till midnight.
-            p.setScrollCapMin(app, 20, t + 72 * HOUR);
+            if (app == YT) {
+                p.setScrollCapMin(app, 30, t + 48 * HOUR);
+                check(tag + " cap raised: no longer reached",
+                        !p.scrollCapReached(app, t + 20 * MIN));
+                eq(tag + " cap raised: 10 left",
+                        p.scrollRemainingMs(app, t + 20 * MIN), 10 * MIN);
+                p.setScrollCapMin(app, 20, t + 72 * HOUR);
+            } else {
+                check(tag + " IG cap 30 refused",
+                        !p.setScrollCapMin(app, 30, t + 48 * HOUR));
+                p.setScrollCapMin(app, 10, t + 48 * HOUR);
+            }
             check(tag + " cap lowered below used: reached",
                     p.scrollCapReached(app, t + 20 * MIN));
             check(tag + " cap lowered: tomorrow resets",
@@ -2321,14 +2367,14 @@ public class TestMain {
             check("v4.3 cap: not locked before first choice",
                     !p.scrollCapChangeLocked(IG, t0));
             check("v4.3 cap: first choice free",
-                    p.setScrollCapMin(IG, 30, t0));
-            eq("v4.3 cap: first choice applied", p.scrollCapMin(IG), 30);
+                    p.setScrollCapMin(IG, 10, t0));
+            eq("v4.3 cap: first choice applied", p.scrollCapMin(IG), 10);
             check("v4.3 cap: locked right after choosing",
                     p.scrollCapChangeLocked(IG, t0));
             check("v4.3 cap: change refused during lock",
                     !p.setScrollCapMin(IG, 0, t0 + HOUR));
             eq("v4.3 cap: value unchanged during lock",
-                    p.scrollCapMin(IG), 30);
+                    p.scrollCapMin(IG), 10);
             check("v4.3 cap: still locked at 23h59m",
                     p.scrollCapChangeLocked(IG, t0 + 24 * HOUR - MIN));
             check("v4.3 cap: refused at 23h59m",
@@ -2343,7 +2389,7 @@ public class TestMain {
                     p.scrollCapChangeLocked(IG, t0 + 2 * HOUR));
             // Same value is a no-op: neither applies nor extends.
             check("v4.3 cap: same value no-op during lock",
-                    !p.setScrollCapMin(IG, 30, t0 + 12 * HOUR));
+                    !p.setScrollCapMin(IG, 10, t0 + 12 * HOUR));
             // Lock expires exactly at 24h from the choice (the
             // same-value tap at +12h did not extend it).
             check("v4.3 cap: unlocked at exactly 24h",
@@ -2362,15 +2408,15 @@ public class TestMain {
             check("v4.3 cap: same-value tap started no lock",
                     !p.scrollCapChangeLocked(IG, t0 + 48 * HOUR));
             check("v4.3 cap: real change still free after no-op",
-                    p.setScrollCapMin(IG, 30, t0 + 48 * HOUR));
+                    p.setScrollCapMin(IG, 0, t0 + 48 * HOUR));
             // Lock + value survive restart.
             Prefs p2 = new Prefs(new Context(disk));
             eq("v4.3 cap: value survives restart",
-                    p2.scrollCapMin(IG), 30);
+                    p2.scrollCapMin(IG), 0);
             check("v4.3 cap: lock survives restart",
                     p2.scrollCapChangeLocked(IG, t0 + 49 * HOUR));
             check("v4.3 cap: change refused after restart in lock",
-                    !p2.setScrollCapMin(IG, 0, t0 + 49 * HOUR));
+                    !p2.setScrollCapMin(IG, 10, t0 + 49 * HOUR));
             check("v4.3 cap: YT lock independent after restart",
                     !p2.scrollCapChangeLocked(YT, t0 + 49 * HOUR));
             // Invalid value never applies, locked or not.

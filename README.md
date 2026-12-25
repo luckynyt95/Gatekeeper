@@ -1,4 +1,4 @@
-# Gatekeeper 1.6 — What are you here for?
+# Gatekeeper — What are you here for?
 
 A tracker + doomscrolling guard. It tracks where your Instagram
 and YouTube time goes — and guards Reels/Shorts. Every time you
@@ -11,15 +11,15 @@ open either app, one question: **"What are you here for?"**
 - Every opening asks: Message/Story / Post / create (YouTube: specific / learn)
   or **Just scrolling** — and every choice picks a time.
   Reels/Shorts open only when scrolling was picked.
-- Message/Story + Post/create (specific/learn): pick
-  **5 / 10 / 15 / 20 / 30 / 45 minutes** (30 preselected).
-  Scrolling: pick **5 / 10 / 15 / 20 minutes**.
+- Instagram: every choice picks **5 / 10 / 15 / 20 minutes**.
+  YouTube Specific/Learn: **5 / 10 / 15 / 20 / 30 / 45 minutes**
+  (30 preselected). Scrolling: **5 / 10 / 15 / 20 minutes**.
 - **When any picked time ends, the whole app is blocked for
   45 minutes.** No entry during the block; it ends by itself and
   the next opening asks again. Instagram and YouTube block
   independently.
-- **Daily scrolling limit, your choice per app: 0, 20 or
-  30 minutes** (default 20, set in Gatekeeper). Once chosen,
+- **Daily scrolling limit: Instagram 0, 10 or 20 minutes;
+  YouTube 0, 20 or 30 minutes** (default 20, set in Gatekeeper). Once chosen,
   it can be changed again only after 24 hours (per app; the
   remaining time is not shown). Reaching it
   blocks Reels/Shorts till midnight; 0 means scrolling is off.
@@ -32,11 +32,12 @@ open either app, one question: **"What are you here for?"**
   The block only starts when picked time actually runs out.
   Daily counters reset at local midnight and survive restarts.
 - There is **no in-app disable/pause switch**, by design.
-- Instagram and YouTube follow **identical rules** — only the
-  labels differ (Reels/Shorts, Message/Story + Post/create vs Specific/Learn).
-  Specific/Learn blocks Shorts exactly as Message/Story + Post/create blocks
-  Reels. A symmetric test suite runs the same scenario against
-  both apps and asserts identical outcomes.
+- In non-scrolling Instagram sessions, the Search/Explore
+  grid is covered below the search bar: searching for people
+  and profiles stays usable, grid Reels cannot be opened or
+  previewed. Choosing Just scrolling removes the cover for
+  that session; when scrolling time ends, the usual
+  45-minute whole-app block still applies.
 - **Tracker:** foreground time in both apps is counted by
   intention (Message/Story + Post/create/Scrolling; Specific/Learn/Scrolling).
   The dashboard shows today per app and a **Your week** comparison
@@ -66,9 +67,11 @@ nothing about them, and sends nothing anywhere.
 
 ## Safety
 
-The overlay fills the whole screen exactly up to the status and
-navigation bar edges — like a normal app — so nav keys stay
-visible and system back/home/recents always work natively. It vanishes the moment
+Gate and block overlays fill the whole screen exactly up to
+the status and navigation bar edges — like a normal app — so
+nav keys stay visible and system back/home/recents always
+work natively. No display-over-other-apps permission is
+needed or requested. It vanishes the moment
 anything else comes to the front, a watchdog dismisses it if
 foreground is ever unconfirmed. Android 8 (API 26) and up.
 

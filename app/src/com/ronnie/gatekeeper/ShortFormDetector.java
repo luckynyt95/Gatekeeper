@@ -63,6 +63,7 @@ final class ShortFormDetector {
         final String contentDesc; // only kept if it mentions short-form
         final boolean visible;    // isVisibleToUser at snapshot time
         final boolean selected;   // isSelected (bottom-nav tab state)
+        boolean focused;          // isFocused (search input)
         // Bounds as fractions of the screen (-1 = unknown).
         // The long-press preview is an inset card inside a
         // full-screen window: its playing surface is narrower
@@ -85,6 +86,21 @@ final class ShortFormDetector {
         }
 
         Node add(Node child) { children.add(child); return this; }
+    }
+
+    /** Scan outcome plus Search-surface geometry for the cover. */
+    static final class Result {
+        final int verdict;        // 1 inside, 0 not, -1 unknown
+        final boolean searchGrid; // Explore grid: cover it
+        final float searchBarBottomFrac; // -1 unknown
+        final float navTopFrac;          // -1 unknown
+        Result(int verdict, boolean searchGrid,
+               float searchBarBottomFrac, float navTopFrac) {
+            this.verdict = verdict;
+            this.searchGrid = searchGrid;
+            this.searchBarBottomFrac = searchBarBottomFrac;
+            this.navTopFrac = navTopFrac;
+        }
     }
 
     static final int MAX_NODES = 1100;
@@ -360,7 +376,11 @@ final class ShortFormDetector {
      * lower the evidence bar.
      */
     static int scan(int app, Node root, boolean smallWindow) {
-        if (root == null) return -1;
+        return scanResult(app, root, smallWindow).verdict;
+    }
+
+    static Result scanResult(int app, Node root, boolean smallWindow) {
+        if (root == null) return new Result(-1, false, -1, -1);
         Set<String> mediumIds = new HashSet<>();
         int visited = 0;
         int visibleVisited = 0;
@@ -369,6 +389,11 @@ final class ShortFormDetector {
         boolean profileSurface = false;
         boolean browseSurface = false;
         boolean searchSurface = false;
+        boolean searchResults = false;
+        boolean searchFocused = false;
+        boolean searchTabSelected = false;
+        float searchBarBottomFrac = -1;
+        float navTopFrac = -1;
         boolean navContainer = false;
         Set<String> navTabs = new HashSet<>();
         boolean storySurface = false;
@@ -440,7 +465,7 @@ final class ShortFormDetector {
             // Effective visibility: Instagram keeps stale tab
             // fragments alive whose children still report
             // isVisibleToUser under a hidden ancestor (proven by
-            // diagnostic captures). Those are not on screen and
+            // on-device captures). Those are not on screen and
             // must never flag Search/feed, nor suppress a real
             // preview. Small-window playing signals above keep
             // their exception: that window itself is the surface.
@@ -462,6 +487,46 @@ final class ShortFormDetector {
                                         && desc.contains("search")))) {
                     searchSurface = true;
                     browseSurface = true;
+                }
+                if (app == Prefs.APP_INSTAGRAM) {
+                    if (id.contains("search_results")
+                            || id.contains("search_result_list")
+                            || id.contains("search_suggestions")
+                            || id.contains("recent_search")) {
+                        searchResults = true;
+                    }
+                    boolean searchInput = id.contains("search_bar")
+                            || id.contains("search_edit")
+                            || id.contains("search_input")
+                            || id.contains("action_bar_search")
+                            || (cls.contains("edittext")
+                                    && desc.contains("search"));
+                    if (searchInput && f.node.focused) {
+                        searchFocused = true;
+                    }
+                    if (searchInput && f.node.topFrac >= 0
+                            && f.node.topFrac < 0.30f
+                            && f.node.hFrac > 0
+                            && f.node.hFrac < 0.20f) {
+                        searchBarBottomFrac = Math.max(
+                                searchBarBottomFrac,
+                                f.node.topFrac + f.node.hFrac);
+                    }
+                    if (id.equals("search_tab") && f.node.selected) {
+                        searchTabSelected = true;
+                        searchSurface = true;
+                        browseSurface = true;
+                    }
+                    if ((containsAny(id, NAV_CONTAINER_ID)
+                            || id.equals("feed_tab")
+                            || id.equals("clips_tab")
+                            || id.equals("search_tab")
+                            || id.equals("profile_tab"))
+                            && f.node.topFrac > 0.70f) {
+                        navTopFrac = navTopFrac < 0
+                                ? f.node.topFrac
+                                : Math.min(navTopFrac, f.node.topFrac);
+                    }
                 }
                 if (containsAny(id, NAV_CONTAINER_ID)) {
                     navContainer = true;
@@ -613,18 +678,25 @@ final class ShortFormDetector {
         // other signal in its tree; a story TRAY behind a Reel
         // preview is not story viewing and does not suppress it.
         if (storyViewer) {
-            return visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1;
+            return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
+                    searchSurface, searchResults, searchFocused,
+                    searchBarBottomFrac, navTopFrac);
         }
         if (app == Prefs.APP_INSTAGRAM) {
             // Preview surface present as its own small window with
             // media playing in it.
-            if (smallWindow && winVideo && winAudio) return 1;
+            if (smallWindow && winVideo && winAudio) return result(1,
+                    searchSurface, searchResults, searchFocused,
+                    searchBarBottomFrac, navTopFrac);
             // Preview surface present as a container subtree in a
             // full-screen window, holding clips media or playing
             // media. Photo previews (no playing media, no clips)
             // and feed items (browse ancestor) never reach here.
             if (previewClipsId || (previewClips && previewVideo)
-                    || (previewVideo && previewAudio)) return 1;
+                    || (previewVideo && previewAudio)) {
+                return result(1, searchSurface, searchResults,
+                        searchFocused, searchBarBottomFrac, navTopFrac);
+            }
             // Preview action-menu variant: Like/Comment/Repost/
             // Share/Report list over a playing surface. Report
             // and Repost together only appear in that menu, so
@@ -634,7 +706,8 @@ final class ShortFormDetector {
                     && menuActions.size() >= 4
                     && menuActions.contains("report")
                     && menuActions.contains("repost")) {
-                return 1;
+                return result(1, searchSurface, searchResults,
+                        searchFocused, searchBarBottomFrac, navTopFrac);
             }
             // Preview action-bar variant: inset playing card +
             // Like/Comment/Share/Repost bar + audio, with no
@@ -643,7 +716,8 @@ final class ShortFormDetector {
             boolean bottomNav = navContainer || navTabs.size() >= 3;
             if (cardVideo && menuActions.size() >= 3
                     && audioAny && !bottomNav) {
-                return 1;
+                return result(1, searchSurface, searchResults,
+                        searchFocused, searchBarBottomFrac, navTopFrac);
             }
         }
         // Search/Explore never blocks. Stale viewer fragments,
@@ -653,27 +727,58 @@ final class ShortFormDetector {
         // from search replaces the search surface, so the viewer
         // rule below still catches it.
         if (searchSurface) {
-            return visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1;
+            return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
+                    searchSurface, searchResults, searchFocused,
+                    searchBarBottomFrac, navTopFrac);
         }
         // The actual full-screen viewer/player flags anywhere,
         // including opened from a profile/channel grid.
-        if (viewerStrong) return 1;
+        if (viewerStrong) return result(1, searchSurface,
+                searchResults, searchFocused, searchBarBottomFrac,
+                navTopFrac);
         // Browsing a profile/channel/feed/search surface never
         // flags on medium evidence or a selected tab: on a
         // profile the selected Reels tab is the profile's own
         // tab, and grids/trays/shelves/feed posts are entry
         // points, not the viewer.
         if (profileSurface || browseSurface || storySurface) {
-            return visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1;
+            return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
+                    searchSurface, searchResults, searchFocused,
+                    searchBarBottomFrac, navTopFrac);
         }
-        if (tabSelected) return 1;
-        if (mediumIds.size() >= 3) return 1;
-        if (visibleVisited >= MIN_CONCLUSIVE_NODES) return 0;
+        if (tabSelected) return result(1, searchSurface,
+                searchResults, searchFocused, searchBarBottomFrac,
+                navTopFrac);
+        if (mediumIds.size() >= 3) return result(1, searchSurface,
+                searchResults, searchFocused, searchBarBottomFrac,
+                navTopFrac);
+        if (visibleVisited >= MIN_CONCLUSIVE_NODES) {
+            return result(0, searchSurface, searchResults,
+                    searchFocused, searchBarBottomFrac, navTopFrac);
+        }
         // A completely scanned small window with a few visible
         // nodes and no playing media is conclusively not a
         // playing preview (e.g. a photo preview / share sheet).
         if (smallWindow && visited < MAX_NODES
-                && visibleVisited >= 3) return 0;
-        return -1;
+                && visibleVisited >= 3) {
+            return result(0, searchSurface, searchResults,
+                    searchFocused, searchBarBottomFrac, navTopFrac);
+        }
+        return result(-1, searchSurface, searchResults,
+                searchFocused, searchBarBottomFrac, navTopFrac);
+    }
+
+    private static Result result(int verdict, boolean searchSurface,
+                                 boolean searchResults,
+                                 boolean searchFocused,
+                                 float searchBarBottomFrac,
+                                 float navTopFrac) {
+        // Cover only the Explore grid: typing in the search bar
+        // and browsing search results stay fully usable, and a
+        // short-form verdict always wins over the cover.
+        boolean grid = verdict == 0 && searchSurface
+                && !searchResults && !searchFocused;
+        return new Result(verdict, grid,
+                searchBarBottomFrac, navTopFrac);
     }
 }

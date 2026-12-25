@@ -10,9 +10,9 @@ import java.io.File;
 import java.io.FileNotFoundException;
 
 /**
- * Serves exactly two files from the app cache — the weekly
- * report card PNG and the user-started diagnostic capture — so
- * they can be shared through the Android share sheet without
+ * Serves exactly one file from the app cache — the weekly
+ * report card PNG — so it can be shared through the Android
+ * share sheet without
  * storage permissions (no AndroidX FileProvider in this
  * pure-Java build). Nothing else is readable through it.
  */
@@ -25,11 +25,6 @@ public class ReportProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/" + FILE_NAME);
     }
 
-    static Uri diagnosticsUri() {
-        return Uri.parse("content://" + AUTHORITY + "/"
-                + Diagnostics.FILE_NAME);
-    }
-
     @Override
     public boolean onCreate() {
         return true;
@@ -39,8 +34,7 @@ public class ReportProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
         String name = uri.getLastPathSegment();
-        if (!FILE_NAME.equals(name)
-                && !Diagnostics.FILE_NAME.equals(name)) {
+        if (!FILE_NAME.equals(name)) {
             throw new FileNotFoundException("unknown file");
         }
         File f = new File(getContext().getCacheDir(), name);
@@ -51,8 +45,7 @@ public class ReportProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return Diagnostics.FILE_NAME.equals(uri.getLastPathSegment())
-                ? "text/plain" : "image/png";
+        return "image/png";
     }
 
     @Override

@@ -37,8 +37,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.io.File;
-import java.io.FileOutputStream;
 
 /**
  * The gatekeeper itself. Guards Instagram and YouTube independently.
@@ -76,6 +74,7 @@ public class GateService extends AccessibilityService {
     private static final int OVERLAY_CELEBRATE = 2;
     private static final int OVERLAY_REELS = 3;
     private static final int OVERLAY_APP_BLOCK = 4;
+    private static final int OVERLAY_SEARCH = 5;
 
     /** Flip to true for on-device diagnosis; never user-facing. */
     private static final boolean DEBUG_LOG = false;
@@ -145,13 +144,14 @@ public class GateService extends AccessibilityService {
     private int pendingScanApp = -1;
     private long pendingScanAtMs = Long.MAX_VALUE;
     private final long[] lastScanAtMs = new long[Prefs.APP_COUNT];
-    // Diagnostic capture (user-started from the dashboard,
-    // auto-expires): structural markers only, de-duplicated,
-    // capped. See Diagnostics.
-    private final java.util.Set<String> diagSignatures =
-            new java.util.HashSet<>();
-    private int diagCaptures;
-    private long diagStartedAtMs;
+    // Instagram Search/Explore cover state, from the latest
+    // structure scan: cover the grid below the search bar in
+    // non-scrolling sessions; typing and results stay usable.
+    private boolean searchGridActive;
+    private float searchBarBottomFrac = -1;
+    private float searchNavTopFrac = -1;
+    private float overlayTopFrac;    // 0 = full height
+    private float overlayBottomFrac = 1f;
 
     private final Runnable scanRunnable = () -> {
         int app = pendingScanApp;
@@ -285,7 +285,10 @@ public class GateService extends AccessibilityService {
     public boolean onKeyEvent(KeyEvent event) {
         if (overlayRoot != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
-                if (overlayKind == OVERLAY_REELS) goBackFromReels();
+                if (overlayKind == OVERLAY_REELS
+                        || overlayKind == OVERLAY_SEARCH) {
+                    goBackFromReels();
+                }
                 else goHome();
             }
             return true;
@@ -667,6 +670,8 @@ public class GateService extends AccessibilityService {
                 || overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_APP_BLOCK) {
             return; // covered already; scanning only adds lag
+            // OVERLAY_SEARCH still scans: leaving Search, typing,
+            // results and previews must all be seen.
         }
         long now = System.currentTimeMillis();
         long sinceLast = now - lastScanAtMs[app];
@@ -792,25 +797,41 @@ public class GateService extends AccessibilityService {
                 long areaB = (long) rb.width() * rb.height();
                 return Long.compare(areaA, areaB);
             });
-            java.util.List<ShortFormDetector.Node> diagTrees =
-                    new java.util.ArrayList<>();
-            java.util.List<Boolean> diagSmall =
-                    new java.util.ArrayList<>();
-            java.util.List<Integer> diagVerdicts =
-                    new java.util.ArrayList<>();
+            boolean gridSeen = false;
+            float barBottom = -1, navTop = -1;
             for (AccessibilityNodeInfo root : roots) {
                 boolean isSmall = Boolean.TRUE.equals(small.get(root));
                 ShortFormDetector.Node tree = snapshotTree(app, root);
-                int v = ShortFormDetector.scan(app, tree, isSmall);
-                diagTrees.add(tree);
-                diagSmall.add(isSmall);
-                diagVerdicts.add(v);
+                ShortFormDetector.Result r =
+                        ShortFormDetector.scanResult(app, tree, isSmall);
+                if (r.searchGrid) {
+                    gridSeen = true;
+                    if (r.searchBarBottomFrac > barBottom) {
+                        barBottom = r.searchBarBottomFrac;
+                    }
+                    if (r.navTopFrac > 0 && (navTop < 0
+                            || r.navTopFrac < navTop)) {
+                        navTop = r.navTopFrac;
+                    }
+                }
+                int v = r.verdict;
                 if (v == 1) { verdict = 1; break; }
                 if (v == 0) verdict = 0;
                 else if (isSmall) smallInconclusive = true;
             }
-            captureDiagnostics(app, diagTrees, diagSmall,
-                    diagVerdicts);
+            if (app == Prefs.APP_INSTAGRAM && verdict == 0) {
+                boolean changed = gridSeen != searchGridActive
+                        || Math.abs(barBottom - searchBarBottomFrac) > 0.01f
+                        || Math.abs(navTop - searchNavTopFrac) > 0.01f;
+                searchGridActive = gridSeen;
+                if (gridSeen) {
+                    searchBarBottomFrac = barBottom;
+                    searchNavTopFrac = navTop;
+                }
+                if (changed) ensureOverlay(app);
+            } else if (verdict == 1) {
+                searchGridActive = false;
+            }
             // A small window that could not be judged yet (still
             // animating in) must not be cleared by the clean
             // full-screen window behind it: keep prior belief and
@@ -853,6 +874,31 @@ public class GateService extends AccessibilityService {
                 try { root.recycle(); } catch (Exception ignored) {}
             }
         }
+    }
+
+    // Structural control descriptions only; every other
+    // description is dropped before it can be stored anywhere.
+    private static final String[] DESC_EXACT = {
+            "like", "comment", "share", "repost", "report",
+            "view profile", "mute", "unmute", "home", "search",
+            "explore", "reels", "profile", "create", "messages",
+            "search and explore", "more options",
+    };
+    private static final String[] DESC_CONTAINS = {
+            "original audio", "reels player", "shorts player",
+            "view story", "search instagram",
+    };
+
+    private static String sanitizeDesc(String raw) {
+        if (raw == null) return "";
+        String d = raw.toLowerCase(Locale.US).trim();
+        for (String e : DESC_EXACT) {
+            if (d.equals(e) || d.equals(e + " button")) return e;
+        }
+        for (String c : DESC_CONTAINS) if (d.contains(c)) return c;
+        if (d.startsWith("reel by")) return "reel by";
+        if (d.startsWith("story")) return "story";
+        return "";
     }
 
     /**
@@ -964,7 +1010,7 @@ public class GateService extends AccessibilityService {
                 // (short-form, audio/mute, preview-menu and story
                 // controls); every other description — names,
                 // captions, content — is dropped on the spot.
-                String clean = Diagnostics.sanitizeDesc(dl);
+                String clean = sanitizeDesc(dl);
                 if (!clean.isEmpty()
                         || dl.contains("reels player")
                         || dl.contains("shorts player")
@@ -979,6 +1025,8 @@ public class GateService extends AccessibilityService {
         try { selected = info.isSelected(); } catch (Exception ignored) {}
         ShortFormDetector.Node node =
                 new ShortFormDetector.Node(id, cls, desc, visible, selected);
+        try { node.focused = info.isFocused(); }
+        catch (Exception ignored) {}
         // Bounds fractions only for plausible playing surfaces:
         // the preview card is inset, feed video is full-bleed.
         String clsLow2 = cls.toLowerCase(Locale.US);
@@ -991,7 +1039,12 @@ public class GateService extends AccessibilityService {
                 || idLow.contains("clips")
                 || idLow.contains("preview")
                 || idLow.contains("card")
-                || idLow.contains("player")) {
+                || idLow.contains("player")
+                || idLow.contains("search")
+                || idLow.contains("explore")
+                || idLow.contains("tab")
+                || idLow.contains("bottom")
+                || idLow.contains("nav")) {
             try {
                 android.graphics.Rect r = new android.graphics.Rect();
                 info.getBoundsInScreen(r);
@@ -1005,47 +1058,6 @@ public class GateService extends AccessibilityService {
             } catch (Exception ignored) {}
         }
         return node;
-    }
-
-    /**
-     * Append structural captures while the user-started
-     * diagnostic window is open. De-duplicated by signature and
-     * capped; the file lives in cache and leaves the phone only
-     * if the user shares it from the dashboard.
-     */
-    private void captureDiagnostics(int app,
-            java.util.List<ShortFormDetector.Node> trees,
-            java.util.List<Boolean> small,
-            java.util.List<Integer> verdicts) {
-        try {
-            long now = System.currentTimeMillis();
-            if (prefs == null || !prefs.diagnosticsOn(now)) return;
-            if (diagStartedAtMs == 0
-                    || now - diagStartedAtMs > Diagnostics.CAPTURE_MS) {
-                diagStartedAtMs = now;
-                diagSignatures.clear();
-                diagCaptures = 0;
-            }
-            File f = new File(getCacheDir(), Diagnostics.FILE_NAME);
-            if (f.length() > Diagnostics.MAX_FILE_BYTES) return;
-            StringBuilder out = new StringBuilder();
-            for (int i = 0; i < trees.size()
-                    && diagCaptures < Diagnostics.MAX_CAPTURES; i++) {
-                String sig = Diagnostics.signature(trees.get(i));
-                if (!diagSignatures.add(sig)) continue;
-                diagCaptures++;
-                out.append(Diagnostics.formatCapture(
-                        Prefs.APP_NAMES[app], verdicts.get(i),
-                        small.get(i), now - diagStartedAtMs,
-                        trees.get(i)));
-            }
-            if (out.length() == 0) return;
-            FileOutputStream fos = new FileOutputStream(f, true);
-            fos.write(out.toString().getBytes("UTF-8"));
-            fos.close();
-        } catch (Exception ignored) {
-            // Diagnostics must never affect the gate.
-        }
     }
 
     /**
@@ -1109,6 +1121,18 @@ public class GateService extends AccessibilityService {
                         && overlayKind == OVERLAY_REELS)) {
                     showReelsBlock(app);
                 }
+            } else if (app == Prefs.APP_INSTAGRAM
+                    && searchGridActive
+                    && !shortFormAllowed(app, now)) {
+                // Non-scrolling session on Search/Explore: cover
+                // the grid below the search bar. Searching stays
+                // usable; grid Reels cannot be opened or previewed.
+                if (!(overlayRoot != null && overlayApp == app
+                        && overlayKind == OVERLAY_SEARCH)) {
+                    showSearchCover(app);
+                } else {
+                    refreshOverlayParamsIfChanged();
+                }
             } else if (overlayRoot != null && overlayApp == app
                     && overlayKind != OVERLAY_CELEBRATE) {
                 dismissOverlay();
@@ -1135,6 +1159,7 @@ public class GateService extends AccessibilityService {
     private void onLeaveApp(int app) {
         appForeground[app] = false;
         shortForm[app] = false;
+        if (app == Prefs.APP_INSTAGRAM) searchGridActive = false;
         // Leaving pauses any session clock (remaining remembered).
         // It imposes the block only if picked time already ran out.
         prefs.pauseSession(app, System.currentTimeMillis());
@@ -1259,7 +1284,9 @@ public class GateService extends AccessibilityService {
                 break;
             }
         }
-        if (overlayRoot == null && !overlaySuppressed) {
+        if ((overlayRoot == null
+                || overlayKind == OVERLAY_SEARCH)
+                && !overlaySuppressed) {
             for (int app = 0; app < Prefs.APP_COUNT; app++) {
                 if (appForeground[app]
                         && now - lastScanAtMs[app] > scanEveryMs) {
@@ -1327,6 +1354,13 @@ public class GateService extends AccessibilityService {
                                 || shortFormAllowed(app, now))) {
                     dismissOverlay();
                 }
+            }
+
+            if (overlayKind == OVERLAY_SEARCH && overlayApp == app
+                    && state == STATE_SESSION
+                    && (!searchGridActive
+                            || shortFormAllowed(app, now))) {
+                dismissOverlay();
             }
 
             // One-minute warning, every timed session.
@@ -1413,6 +1447,7 @@ public class GateService extends AccessibilityService {
         int app = Prefs.appForPackage(picked);
         if (app < 0) return;
         if (overlayRoot == null
+                || overlayKind == OVERLAY_SEARCH
                 || now - overlayShownAtMs
                         <= ForegroundPicker.TRANSIENT_WINDOW_MS) {
             lastConfirmAtMs = now;
@@ -1707,6 +1742,14 @@ public class GateService extends AccessibilityService {
         }
         int[] b = OverlaySafety.computeBounds(screenW, screenH,
                 insetL, insetT, insetR, insetB);
+        if (overlayTopFrac > 0f || overlayBottomFrac < 1f) {
+            int top = Math.round(screenH * overlayTopFrac);
+            int bottom = Math.round(screenH * overlayBottomFrac);
+            top = Math.max(b[1], Math.min(top, b[1] + b[3] - 1));
+            bottom = Math.max(top + 1,
+                    Math.min(bottom, b[1] + b[3]));
+            b = new int[]{b[0], top, b[2], bottom - top};
+        }
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
                 b[2], b[3],
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -1719,7 +1762,8 @@ public class GateService extends AccessibilityService {
         p.x = b[0];
         p.y = b[1];
         lastParamsSig = screenW + "x" + screenH + ":"
-                + b[0] + "," + b[1] + "," + b[2] + "," + b[3];
+                + b[0] + "," + b[1] + "," + b[2] + "," + b[3]
+                + ":" + overlayTopFrac + "-" + overlayBottomFrac;
         return p;
     }
 
@@ -1733,6 +1777,10 @@ public class GateService extends AccessibilityService {
      */
     private void refreshOverlayParamsIfChanged() {
         if (overlayRoot == null || wm == null) return;
+        if (overlayKind == OVERLAY_SEARCH) {
+            overlayTopFrac = searchCoverTopFrac();
+            overlayBottomFrac = searchCoverBottomFrac();
+        }
         String before = lastParamsSig;
         WindowManager.LayoutParams p = overlayParams();
         if (!lastParamsSig.equals(before)) {
@@ -1748,6 +1796,11 @@ public class GateService extends AccessibilityService {
     }
 
     private void showOverlay(OverlayRoot root, int app, int kind) {
+        showOverlay(root, app, kind, 0f, 1f);
+    }
+
+    private void showOverlay(OverlayRoot root, int app, int kind,
+                             float topFrac, float bottomFrac) {
         // Last-moment re-confirmation: never show over another app,
         // the launcher, recents, or the home screen. If the app is
         // not provably in front, any existing overlay comes down too
@@ -1757,6 +1810,8 @@ public class GateService extends AccessibilityService {
             return;
         }
         dismissOverlay();
+        overlayTopFrac = topFrac;
+        overlayBottomFrac = bottomFrac;
         overlayRoot = root;
         overlayApp = app;
         overlayKind = kind;
@@ -1770,6 +1825,8 @@ public class GateService extends AccessibilityService {
             overlayRoot = null;
             overlayApp = -1;
             overlayKind = OVERLAY_NONE;
+            overlayTopFrac = 0f;
+            overlayBottomFrac = 1f;
             blockBody = null;
             gateScrollSub = null;
             gateRefresh = null;
@@ -1795,6 +1852,8 @@ public class GateService extends AccessibilityService {
         overlayRoot = null;
         overlayApp = -1;
         overlayKind = OVERLAY_NONE;
+        overlayTopFrac = 0f;
+        overlayBottomFrac = 1f;
         blockBody = null;
         gateScrollSub = null;
         gateRefresh = null;
@@ -1985,7 +2044,7 @@ public class GateService extends AccessibilityService {
                 LinearLayout.LayoutParams.WRAP_CONTENT), 0, Ui.dp(this, 4), 0, Ui.dp(this, 16)));
 
         // Time chips for EVERY choice: scrolling exactly
-        // 5/10/15/20; Instagram real reasons 5/10/15/20/30,
+        // 5/10/15/20; Instagram choices 5/10/15/20,
         // YouTube real reasons up to 45. Six chip
         // views; refresh relabels/hides them per intention, and
         // each intention family remembers its own last pick.
@@ -2191,6 +2250,71 @@ public class GateService extends AccessibilityService {
                 && overlayApp == app) {
             blockBody = body;
         }
+    }
+
+    private float searchCoverTopFrac() {
+        float top = searchBarBottomFrac > 0
+                ? searchBarBottomFrac : 0.14f;
+        return Math.max(0.06f, Math.min(0.30f, top));
+    }
+
+    private float searchCoverBottomFrac() {
+        float bottom = searchNavTopFrac > 0
+                ? searchNavTopFrac : 0.93f;
+        return Math.max(searchCoverTopFrac() + 0.30f,
+                Math.min(0.97f, bottom));
+    }
+
+    /**
+     * Search/Explore cover for non-scrolling Instagram sessions.
+     * Covers the grid only: the search bar above and Instagram's
+     * bottom navigation below stay usable, system navigation is
+     * never covered, and BACK / Go back leave the surface.
+     * Typing or opening search results removes the cover (see
+     * ShortFormDetector.Result); choosing Just scrolling removes
+     * it for the session.
+     */
+    private void showSearchCover(final int app) {
+        final Ui.Theme theme = Ui.themeFor(app);
+        OverlayRoot root = newOverlayRoot(app);
+        LinearLayout col = overlayContent(root);
+
+        col.addView(Ui.logoView(this, 48));
+        TextView title = Ui.text(this, "Explore is covered",
+                30, Ui.TEXT, true);
+        Ui.center(title);
+        col.addView(title, Ui.margins(Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT),
+                0, Ui.dp(this, 14), 0, 0));
+
+        TextView body = Ui.text(this,
+                "Search above to find people and profiles.\n"
+                        + "Reels open only when you pick scrolling.",
+                17, Color.argb(235, 255, 255, 255), false);
+        Ui.center(body);
+        body.setLineSpacing(0, 1.35f);
+        col.addView(body, Ui.margins(Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT),
+                0, Ui.dp(this, 14), 0, 0));
+
+        TextView backBtn = bigButton("Go back", theme);
+        Ui.springy(backBtn, v -> goBackFromReels());
+        col.addView(backBtn, Ui.margins(Ui.lp(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT),
+                0, Ui.dp(this, 24), 0, 0));
+
+        TextView homeBtn = Ui.text(this, "Go home", 16,
+                Color.argb(220, 255, 255, 255), true);
+        Ui.center(homeBtn);
+        homeBtn.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 6));
+        Ui.springy(homeBtn, v -> goHome());
+        col.addView(homeBtn);
+
+        showOverlay(root, app, OVERLAY_SEARCH,
+                searchCoverTopFrac(), searchCoverBottomFrac());
     }
 
     private void showReelsBlock(final int app) {
