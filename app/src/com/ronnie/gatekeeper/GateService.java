@@ -132,6 +132,11 @@ public class GateService extends AccessibilityService {
     private final int[] autoExitAttempts = new int[Prefs.APP_COUNT];
     private int celebrateToken;
     private String lastParamsSig = "";
+    // Non-touchable translucent scrims over status/nav bar strips
+    // (keys below overlay windows stay visible, gestures pass).
+    private final java.util.List<View> barScrims = new ArrayList<>();
+    private int lastScreenW, lastScreenH;
+    private int lastInsetL, lastInsetT, lastInsetR, lastInsetB;
     // NOTE (1.4): simple and native, like Instagram. The
     // overlay window fills the whole screen exactly up to
     // the real system bar edges (exact insets, no added
@@ -1699,12 +1704,9 @@ public class GateService extends AccessibilityService {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_VERTICAL);
         int pad = Ui.dp(this, 26);
-        // The window runs behind the system bars (nav keys stay
-        // visible on top); keep content clear of both bars.
-        col.setPadding(pad,
-                pad + systemDimen("status_bar_height"),
-                pad,
-                pad + systemDimen("navigation_bar_height"));
+        // Window ends exactly at the system bar edges, so plain
+        // padding keeps content clear of both bars.
+        col.setPadding(pad, pad, pad, pad);
         // Scrollable content: in landscape, on small screens, or
         // with large font scaling the gate is taller than the
         // window — START / Go home must always be reachable by
@@ -1760,7 +1762,9 @@ public class GateService extends AccessibilityService {
                 android.graphics.Insets insets = metrics.getWindowInsets()
                         .getInsetsIgnoringVisibility(
                                 WindowInsets.Type.statusBars()
-                                        | WindowInsets.Type.navigationBars());
+                                        | WindowInsets.Type.navigationBars()
+                                        | WindowInsets.Type
+                                                .mandatorySystemGestures());
                 int realW = 0, realH = 0;
                 try {
                     DisplayMetrics dm = new DisplayMetrics();
@@ -1815,12 +1819,18 @@ public class GateService extends AccessibilityService {
             screenW = dm.widthPixels;
             screenH = dm.heightPixels;
         }
-        // Whole real display, including behind status/navigation
-        // bars. System bars remain above this window, transparent
-        // over the cover, with native keys. Search Continue mode
-        // starts below Instagram's search bar and still reaches
-        // the physical bottom edge.
-        int[] b = OverlaySafety.fullScreenBounds(screenW, screenH);
+        // Main window ends EXACTLY at the real system bar edges.
+        // Overlay windows draw ABOVE the status/nav bars, so a
+        // full-display opaque cover hides the nav keys and eats
+        // the swipe-up gesture (v1.21/1.22 bug). Bar strips get
+        // separate non-touchable translucent scrims instead:
+        // keys show through, taps/swipes pass to the system,
+        // and no grid strip peeks out.
+        int[] b = OverlaySafety.computeBounds(screenW, screenH,
+                insetL, insetT, insetR, insetB);
+        lastScreenW = screenW; lastScreenH = screenH;
+        lastInsetL = insetL; lastInsetT = insetT;
+        lastInsetR = insetR; lastInsetB = insetB;
         boolean canDraw = false;
         try { canDraw = Settings.canDrawOverlays(this); }
         catch (Exception ignored) {}
@@ -1834,14 +1844,12 @@ public class GateService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
-        // No fullscreen/hide-navigation layout flags: those made
-        // some phones drop the nav keys behind the popup. System
-        // bars stay visible, transparent over the cover, native.
+        // No fullscreen/hide-navigation flags, ever: system bars
+        // stay native. setFitInsetsTypes(0) stops WindowManager
+        // shrinking the window a second time; bounds above are
+        // already exact.
         p.systemUiVisibility = 0;
         if (Build.VERSION.SDK_INT >= 30) {
-            // Do not let WindowManager fit/shrink this window
-            // around the bars; it spans the whole display and
-            // the bars draw above it.
             p.setFitInsetsTypes(0);
             p.setFitInsetsSides(0);
         }
@@ -1878,6 +1886,7 @@ public class GateService extends AccessibilityService {
         if (!lastParamsSig.equals(before)) {
             try {
                 wm.updateViewLayout(overlayRoot, p);
+                showBarScrims();
             } catch (Exception ignored) { dismissOverlay(); }
         }
     }
@@ -1934,8 +1943,9 @@ public class GateService extends AccessibilityService {
                 return;
             }
         }
-        // Short fade only, on a hardware layer: content is
-        // readable immediately and nothing staggers in.
+        showBarScrims();
+        // Rich but smooth entrance: fade + content rise/scale
+        // with overshoot, all on hardware layers.
         root.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         root.setSystemUiVisibility(0);
         showSystemBars(root);
@@ -1944,6 +1954,83 @@ public class GateService extends AccessibilityService {
                 .setDuration(OverlaySafety.OVERLAY_FADE_MS)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
+        if (root.contentScroll != null) {
+            View content = root.contentScroll;
+            content.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            content.setTranslationY(Ui.dp(this, 44));
+            content.setScaleX(0.965f);
+            content.setScaleY(0.965f);
+            content.animate().translationY(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(380)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(1.05f))
+                    .start();
+        }
+    }
+
+    /**
+     * Translucent scrims over the status/nav bar strips. They are
+     * NOT touchable and NOT focusable, so nav key taps and the
+     * bottom swipe-up gesture reach the system untouched, while
+     * the keys themselves show through the scrim.
+     */
+    private void showBarScrims() {
+        dismissBarScrims();
+        if (wm == null || lastScreenW <= 0) return;
+        boolean canDraw = false;
+        try { canDraw = Settings.canDrawOverlays(this); }
+        catch (Exception ignored) {}
+        for (int[] strip : OverlaySafety.barScrimStrips(
+                lastScreenW, lastScreenH,
+                lastInsetL, lastInsetT, lastInsetR, lastInsetB)) {
+            View scrim = new View(this);
+            scrim.setBackgroundColor(Color.argb(
+                    OverlaySafety.BAR_SCRIM_ALPHA, 10, 8, 22));
+            WindowManager.LayoutParams p =
+                    new WindowManager.LayoutParams(
+                            strip[2], strip[3],
+                            OverlaySafety.overlayWindowType(canDraw),
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                    | WindowManager.LayoutParams
+                                            .FLAG_LAYOUT_NO_LIMITS
+                                    | WindowManager.LayoutParams
+                                            .FLAG_FORCE_NOT_FULLSCREEN
+                                    | WindowManager.LayoutParams
+                                            .FLAG_NOT_TOUCHABLE
+                                    | WindowManager.LayoutParams
+                                            .FLAG_NOT_FOCUSABLE,
+                            PixelFormat.TRANSLUCENT);
+            p.systemUiVisibility = 0;
+            if (Build.VERSION.SDK_INT >= 30) {
+                p.setFitInsetsTypes(0);
+                p.setFitInsetsSides(0);
+            }
+            if (Build.VERSION.SDK_INT >= 28) {
+                p.layoutInDisplayCutoutMode = WindowManager
+                        .LayoutParams
+                        .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+            p.gravity = Gravity.TOP | Gravity.START;
+            p.x = strip[0];
+            p.y = strip[1];
+            try {
+                wm.addView(scrim, p);
+                barScrims.add(scrim);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void dismissBarScrims() {
+        if (wm != null) {
+            for (View scrim : barScrims) {
+                try { wm.removeViewImmediate(scrim); }
+                catch (Exception ignored) {
+                    try { wm.removeView(scrim); }
+                    catch (Exception ignored2) {}
+                }
+            }
+        }
+        barScrims.clear();
     }
 
     /** Ask the system to keep status/nav bars visible over us. */
@@ -1961,6 +2048,7 @@ public class GateService extends AccessibilityService {
     }
 
     private void dismissOverlay() {
+        dismissBarScrims();
         if (overlayRoot != null && wm != null) {
             overlayRoot.animate().cancel();
             try { wm.removeViewImmediate(overlayRoot); }

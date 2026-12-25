@@ -175,6 +175,35 @@ final class OverlaySafety {
                 Math.max(1, screenH)};
     }
 
+    /** Scrim alpha over system-bar strips: dark enough to hide
+     *  the guarded app, clear enough that nav/status keys drawn
+     *  BELOW overlay windows stay plainly visible. */
+    static final int BAR_SCRIM_ALPHA = 168;
+
+    /**
+     * System-bar strips NOT covered by the main overlay window.
+     * Overlay windows (2032/2038) draw above the status/nav bars,
+     * so an opaque full-display cover hides the nav keys and eats
+     * the swipe-up gesture. The main window therefore ends exactly
+     * at the bar edges (computeBounds) and each bar strip gets a
+     * separate NON-TOUCHABLE translucent scrim: keys show through,
+     * taps and the bottom swipe pass to the system.
+     * @return list of {x,y,width,height} strips (top,bottom,left,right)
+     */
+    static java.util.List<int[]> barScrimStrips(int screenW, int screenH,
+            int insetLeft, int insetTop, int insetRight, int insetBottom) {
+        java.util.List<int[]> out = new java.util.ArrayList<>();
+        int w = Math.max(1, screenW), h = Math.max(1, screenH);
+        int l = clamp(insetLeft, 0, w - 1), t = clamp(insetTop, 0, h - 1);
+        int r = clamp(insetRight, 0, w - 1 - l);
+        int b = clamp(insetBottom, 0, h - 1 - t);
+        if (t > 0) out.add(new int[]{0, 0, w, t});
+        if (b > 0) out.add(new int[]{0, h - b, w, b});
+        if (l > 0) out.add(new int[]{0, t, l, h - t - b});
+        if (r > 0) out.add(new int[]{w - r, t, r, h - t - b});
+        return out;
+    }
+
     /**
      * Search popup bounds: full screen until Continue to search;
      * then only below the search bar, but always to the bottom
@@ -203,7 +232,7 @@ final class OverlaySafety {
     }
 
     /** Short overlay fade; content is never staggered in. */
-    static final long OVERLAY_FADE_MS = 90;
+    static final long OVERLAY_FADE_MS = 240;
 
     /**
      * Grace after "Continue to search": the popup is already gone

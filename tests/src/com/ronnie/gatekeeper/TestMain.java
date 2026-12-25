@@ -2079,8 +2079,34 @@ public class TestMain {
             check("v1.22 no grid no cover",
                     !OverlaySafety.shouldCoverSearch(
                             false, false, false, false, 0));
-            check("v1.22 short fade",
-                    OverlaySafety.OVERLAY_FADE_MS <= 100);
+            check("v1.23 entrance fade present but snappy",
+                    OverlaySafety.OVERLAY_FADE_MS >= 150
+                            && OverlaySafety.OVERLAY_FADE_MS <= 300);
+            // v1.23 nav fix: main window ends at bar edges, bar
+            // strips get non-touchable scrims, keys show through.
+            int[] main = OverlaySafety.computeBounds(
+                    720, 1604, 0, 82, 0, 89);
+            check("v1.23 main window between bars",
+                    main[1] == 82 && main[1] + main[3] == 1604 - 89);
+            java.util.List<int[]> strips =
+                    OverlaySafety.barScrimStrips(720, 1604, 0, 82, 0, 89);
+            check("v1.23 two bar scrims", strips.size() == 2);
+            check("v1.23 status scrim strip",
+                    strips.get(0)[1] == 0 && strips.get(0)[3] == 82);
+            check("v1.23 nav scrim reaches bottom edge",
+                    strips.get(1)[1] + strips.get(1)[3] == 1604
+                            && strips.get(1)[3] == 89);
+            check("v1.23 scrim translucent, keys visible",
+                    OverlaySafety.BAR_SCRIM_ALPHA > 100
+                            && OverlaySafety.BAR_SCRIM_ALPHA < 220);
+            check("v1.23 no bars no scrims",
+                    OverlaySafety.barScrimStrips(720, 1604, 0, 0, 0, 0)
+                            .isEmpty());
+            java.util.List<int[]> land =
+                    OverlaySafety.barScrimStrips(1604, 720, 0, 60, 89, 0);
+            check("v1.23 landscape side nav scrim",
+                    land.size() == 2
+                            && land.get(1)[0] + land.get(1)[2] == 1604);
             coverBar.focused = true;
             check("v1.20 typing uncovers search",
                     !ShortFormDetector.scanResult(IG, coverGrid, false)
