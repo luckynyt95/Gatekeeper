@@ -1,1 +1,0 @@
-Keep-alive foreground service and unlock recovery so phones (notably Xiaomi/HyperOS) do not silently kill Gatekeeper when the screen locks. Minimal permissions added: quiet running notification and unrestricted battery. Still no internet permission.
