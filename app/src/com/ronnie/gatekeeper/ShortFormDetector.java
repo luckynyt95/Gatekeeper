@@ -96,6 +96,8 @@ final class ShortFormDetector {
         final boolean searchResults;
         final boolean searchFocused;
         final boolean allowedSurface; // profile/feed/post/DM/...
+        final boolean searchResultsContent; // results grid of posts/Reels
+        final float coverTopFrac; // 0 = full cover; >0 = below IDs
         final float searchBarBottomFrac; // -1 unknown
         final float navTopFrac;          // -1 unknown
         Result(int verdict, boolean searchGrid,
@@ -114,6 +116,7 @@ final class ShortFormDetector {
         Result(int verdict, boolean searchGrid,
                boolean searchSurface, boolean searchResults,
                boolean searchFocused, boolean allowedSurface,
+               boolean searchResultsContent, float coverTopFrac,
                float searchBarBottomFrac, float navTopFrac) {
             this.verdict = verdict;
             this.searchGrid = searchGrid;
@@ -121,6 +124,23 @@ final class ShortFormDetector {
             this.searchResults = searchResults;
             this.searchFocused = searchFocused;
             this.allowedSurface = allowedSurface;
+            this.searchResultsContent = searchResultsContent;
+            this.coverTopFrac = coverTopFrac;
+            this.searchBarBottomFrac = searchBarBottomFrac;
+            this.navTopFrac = navTopFrac;
+        }
+        Result(int verdict, boolean searchGrid,
+               boolean searchSurface, boolean searchResults,
+               boolean searchFocused, boolean allowedSurface,
+               float searchBarBottomFrac, float navTopFrac) {
+            this.verdict = verdict;
+            this.searchGrid = searchGrid;
+            this.searchSurface = searchSurface;
+            this.searchResults = searchResults;
+            this.searchFocused = searchFocused;
+            this.allowedSurface = allowedSurface;
+            this.searchResultsContent = false;
+            this.coverTopFrac = 0f;
             this.searchBarBottomFrac = searchBarBottomFrac;
             this.navTopFrac = navTopFrac;
         }
@@ -478,6 +498,9 @@ final class ShortFormDetector {
         boolean searchBarEvidence = false;
         boolean gridCellEvidence = false;
         boolean allowedSurface = false;
+        boolean strongAllowedSurface = false;
+        boolean resultsContentEvidence = false;
+        float resultsContentTopFrac = -1;
         boolean viewerStrongReal = false;
         float searchBarBottomFrac = -1;
         float navTopFrac = -1;
@@ -561,23 +584,38 @@ final class ShortFormDetector {
             boolean effVisible = f.node.visible && f.ancestorVisible;
             if (effVisible) {
                 visibleVisited++;
-                if (containsAny(id, PROFILE_ID[app])
-                        || containsAny(cls, PROFILE_CLASS[app])) {
+                // Bottom-nav tabs sit on every main surface: a
+                // profile_tab in the nav is NOT a profile page.
+                // Counting it vetoed the Search cover outright.
+                boolean navTab = id.equals("feed_tab")
+                        || id.equals("search_tab")
+                        || id.equals("clips_tab")
+                        || id.equals("profile_tab")
+                        || id.equals("direct_tab");
+                if (!navTab
+                        && (containsAny(id, PROFILE_ID[app])
+                                || containsAny(cls,
+                                        PROFILE_CLASS[app]))) {
                     profileSurface = true;
                 }
                 if (containsAny(id, BROWSE_ID[app])) {
                     browseSurface = true;
                 }
                 if (app == Prefs.APP_INSTAGRAM) {
-                    if (profileSurface
-                            || desc.equals("follow")
-                            || desc.equals("following")
+                    if (!navTab && (profileSurface
                             || desc.equals("followers")
                             || desc.equals("edit profile")
                             || desc.equals("share profile")
                             || containsAny(id, ALLOWED_SURFACE_ID)
                             || containsAny(cls,
-                                    ALLOWED_SURFACE_CLASS)) {
+                                    ALLOWED_SURFACE_CLASS))) {
+                        allowedSurface = true;
+                        strongAllowedSurface = true;
+                    } else if (desc.equals("follow")
+                            || desc.equals("following")) {
+                        // Weak only: the search-results account
+                        // row has a Following button too, and its
+                        // Reel/post grid below must stay covered.
                         allowedSurface = true;
                     }
                     if (containsAny(id, EXPLORE_ID)
@@ -590,6 +628,25 @@ final class ShortFormDetector {
                             || id.contains("grid_cell")
                             || id.contains("media_grid")) {
                         gridCellEvidence = true;
+                    }
+                    // Large content thumbnails below the search
+                    // tabs/account row: the submitted-results
+                    // ("For you") post/Reel grid. Small avatars
+                    // and account rows never match this geometry.
+                    boolean largeThumb = cls.endsWith("imageview")
+                            && f.node.wFrac >= 0.28f
+                            && f.node.hFrac >= 0.12f
+                            && f.node.topFrac >= 0.15f;
+                    if (largeThumb || (gridCellEvidence
+                            && f.node.topFrac >= 0.15f
+                            && f.node.hFrac >= 0.08f)) {
+                        resultsContentEvidence = true;
+                        if (f.node.topFrac > 0
+                                && (resultsContentTopFrac < 0
+                                        || f.node.topFrac
+                                                < resultsContentTopFrac)) {
+                            resultsContentTopFrac = f.node.topFrac;
+                        }
                     }
                 }
                 if (app == Prefs.APP_INSTAGRAM
@@ -638,7 +695,9 @@ final class ShortFormDetector {
                                 searchBarBottomFrac,
                                 f.node.topFrac + f.node.hFrac);
                     }
-                    if (id.equals("search_tab") && f.node.selected) {
+                    if ((id.equals("search_tab")
+                            || desc.equals("search and explore"))
+                            && f.node.selected) {
                         // Selected alone proves nothing: it stays
                         // selected under profiles/posts opened
                         // from search.
@@ -815,12 +874,35 @@ final class ShortFormDetector {
         // marker is known. Allowed surfaces (profile/post/feed/
         // DM/create/story) veto it outright; Explore needs its
         // own evidence, never just a selected Search tab.
-        if (storyViewer) allowedSurface = true;
+        if (storyViewer) {
+            allowedSurface = true;
+            strongAllowedSurface = true;
+        }
+        boolean searchResultsContent = false;
+        float coverTopFrac = 0f;
         if (app == Prefs.APP_INSTAGRAM) {
-            boolean exploreTab = !allowedSurface
+            // Submitted search results showing a post/Reel grid
+            // ("For you"): cover the content, keep IDs visible.
+            // Account-only results (Accounts tab, suggestions)
+            // have no content grid and stay fully usable.
+            searchResultsContent = searchResults
+                    && !searchFocused
+                    && (resultsContentEvidence || gridCellEvidence)
+                    && !strongAllowedSurface;
+            if (searchResultsContent) {
+                float top = resultsContentTopFrac > 0
+                        ? resultsContentTopFrac - 0.01f : 0.25f;
+                coverTopFrac = Math.max(0.16f,
+                        Math.min(0.45f, top));
+            }
+            boolean exploreTab = !strongAllowedSurface
                     && (exploreEvidence
+                            || searchResultsContent
                             || (searchBarEvidence
-                                    && searchTabSelected
+                                    && searchTabSelected)
+                            || (searchTabSelected
+                                    && gridCellEvidence)
+                            || (searchBarEvidence
                                     && gridCellEvidence)
                             || (searchBarEvidence
                                     && searchResults)
@@ -836,14 +918,16 @@ final class ShortFormDetector {
         if (storyViewer) {
             return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac, allowedSurface);
+                    searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
         }
         if (app == Prefs.APP_INSTAGRAM) {
             // Preview surface present as its own small window with
             // media playing in it.
             if (smallWindow && winVideo && winAudio) return result(1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac, allowedSurface);
+                    searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
             // Preview surface present as a container subtree in a
             // full-screen window, holding clips media or playing
             // media. Photo previews (no playing media, no clips)
@@ -851,7 +935,8 @@ final class ShortFormDetector {
             if (previewClipsId || (previewClips && previewVideo)
                     || (previewVideo && previewAudio)) {
                 return result(1, searchSurface, searchResults,
-                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
+                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
             }
             // Preview action-menu variant: Like/Comment/Repost/
             // Share/Report list over a playing surface. Report
@@ -863,7 +948,8 @@ final class ShortFormDetector {
                     && menuActions.contains("report")
                     && menuActions.contains("repost")) {
                 return result(1, searchSurface, searchResults,
-                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
+                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
             }
             // Preview action-bar variant: inset playing card +
             // Like/Comment/Share/Repost bar + audio, with no
@@ -873,7 +959,8 @@ final class ShortFormDetector {
             if (cardVideo && menuActions.size() >= 3
                     && audioAny && !bottomNav) {
                 return result(1, searchSurface, searchResults,
-                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
+                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
             }
         }
         // The actual opened viewer/player flags anywhere,
@@ -882,20 +969,23 @@ final class ShortFormDetector {
         // stale fragments; those never reach viewerStrongReal.
         if (viewerStrongReal) return result(1, searchSurface,
                 searchResults, searchFocused, searchBarBottomFrac,
-                navTopFrac, allowedSurface);
+                navTopFrac, allowedSurface,
+                searchResultsContent, coverTopFrac);
         // Search/Explore grid itself never gets the Reels popup
         // (it gets the Search cover in non-scrolling sessions);
         // stale fragments and grid markers are suppressed there.
         if (searchSurface) {
             return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac, allowedSurface);
+                    searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
         }
         if (viewerStrong && !profileSurface && !browseSurface
                 && !allowedSurface) {
             return result(1, searchSurface, searchResults,
                     searchFocused, searchBarBottomFrac, navTopFrac,
-                    allowedSurface);
+                    allowedSurface, searchResultsContent,
+                    coverTopFrac);
         }
         // Browsing a profile/channel/feed/search surface never
         // flags on medium evidence or a selected tab: on a
@@ -905,17 +995,21 @@ final class ShortFormDetector {
         if (profileSurface || browseSurface || storySurface) {
             return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac, allowedSurface);
+                    searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
         }
         if (tabSelected) return result(1, searchSurface,
                 searchResults, searchFocused, searchBarBottomFrac,
-                navTopFrac, allowedSurface);
+                navTopFrac, allowedSurface,
+                searchResultsContent, coverTopFrac);
         if (mediumIds.size() >= 3) return result(1, searchSurface,
                 searchResults, searchFocused, searchBarBottomFrac,
-                navTopFrac, allowedSurface);
+                navTopFrac, allowedSurface,
+                searchResultsContent, coverTopFrac);
         if (visibleVisited >= MIN_CONCLUSIVE_NODES) {
             return result(0, searchSurface, searchResults,
-                    searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
+                    searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
         }
         // A completely scanned small window with a few visible
         // nodes and no playing media is conclusively not a
@@ -923,10 +1017,12 @@ final class ShortFormDetector {
         if (smallWindow && visited < MAX_NODES
                 && visibleVisited >= 3) {
             return result(0, searchSurface, searchResults,
-                    searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
+                    searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
         }
         return result(-1, searchSurface, searchResults,
-                searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
+                searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface,
+                    searchResultsContent, coverTopFrac);
     }
 
     private static Result result(int verdict, boolean searchSurface,
@@ -934,16 +1030,24 @@ final class ShortFormDetector {
                                  boolean searchFocused,
                                  float searchBarBottomFrac,
                                  float navTopFrac,
-                                 boolean allowedSurface) {
-        // Cover only the Explore grid: typing in the search bar
-        // and browsing search results stay fully usable, allowed
-        // surfaces are never covered, and a short-form verdict
-        // always wins over the cover.
+                                 boolean allowedSurface,
+                                 boolean searchResultsContent,
+                                 float coverTopFrac) {
+        // Cover the Explore grid and the submitted-results
+        // content grid. Typing and account-only results stay
+        // fully usable, allowed surfaces are never covered, and
+        // a short-form verdict always wins over the cover. The
+        // weak allowed signal (a Following button on the
+        // results account row) must not exempt that grid; the
+        // strong veto already kept real profiles out of
+        // searchSurface above.
         boolean grid = verdict == 0 && searchSurface
-                && !allowedSurface
-                && !searchResults && !searchFocused;
+                && !searchFocused
+                && (!searchResults || searchResultsContent);
         return new Result(verdict, grid, searchSurface,
                 searchResults, searchFocused, allowedSurface,
+                searchResultsContent,
+                grid ? coverTopFrac : 0f,
                 searchBarBottomFrac, navTopFrac);
     }
 }

@@ -164,6 +164,9 @@ public class GateService extends AccessibilityService {
     private boolean searchContinueActive;
     private boolean searchFocusedActive;
     private boolean searchResultsActive;
+    private boolean searchResultsContentActive;
+    private long lastAccountsTapAtMs;
+    private float searchCoverTopFracState;
     private long searchContinueAtMs;
     private TextView searchContinueButton;
     private View fadingRoot; // fade-out in progress, non-touchable
@@ -175,13 +178,22 @@ public class GateService extends AccessibilityService {
         searchContinueActive = false;
         searchFocusedActive = false;
         searchResultsActive = false;
+        searchResultsContentActive = false;
+        lastAccountsTapAtMs = 0;
+        searchCoverTopFracState = 0f;
         searchContinueAtMs = 0;
     }
 
     private boolean shouldCoverSearchNow() {
+        // Account-only results stay open; a submitted-results
+        // post/Reel grid is covered below the account row, and
+        // the Continue grace never delays that cover.
         return OverlaySafety.shouldCoverSearch(searchGridActive,
-                searchContinueActive, searchFocusedActive,
-                searchResultsActive,
+                searchContinueActive
+                        && !searchResultsContentActive,
+                searchFocusedActive,
+                searchResultsActive
+                        && !searchResultsContentActive,
                 System.currentTimeMillis() - searchContinueAtMs);
     }
     private float searchBarBottomFrac = -1;
@@ -419,7 +431,15 @@ public class GateService extends AccessibilityService {
             int app = Prefs.appForPackage(pkg);
             if (app >= 0 && pkg.equals(foregroundPkg)) {
                 lastConfirmAtMs = System.currentTimeMillis();
-                scheduleShortFormScan(app);
+                // Entering Search / leaving Reels lands here:
+                // no debounce, the popup must match at once.
+                if (app == Prefs.APP_INSTAGRAM
+                        && !shortFormAllowed(app,
+                                lastConfirmAtMs)) {
+                    scheduleShortFormScanUrgent(app);
+                } else {
+                    scheduleShortFormScan(app);
+                }
             }
             return;
         }
@@ -679,7 +699,26 @@ public class GateService extends AccessibilityService {
             // Known non-short surfaces win first: a profile/channel
             // class must clear, never set, short-form presence.
             for (String hint : NON_SHORT_CLASS_HINTS) {
-                if (c.contains(hint)) { shortForm[app] = false; return; }
+                if (c.contains(hint)) {
+                    shortForm[app] = false;
+                    // Nav-back out of Reels lands on a named
+                    // surface (Search/profile/feed/DM): the popup
+                    // comes down NOW, not after the next scan.
+                    // Generic main/home classes are excluded —
+                    // they churn under the viewer itself.
+                    if (overlayKind == OVERLAY_REELS
+                            && overlayApp == app
+                            && (c.contains("search")
+                                    || c.contains("explore")
+                                    || c.contains("discover")
+                                    || c.contains("profile")
+                                    || c.contains("directinbox"))) {
+                        dismissOverlaySmooth();
+                        lastScanAtMs[app] = 0;
+                        scheduleShortFormScanUrgent(app);
+                    }
+                    return;
+                }
             }
         }
         if (isShortFormClass(app, cls)) {
@@ -728,8 +767,12 @@ public class GateService extends AccessibilityService {
         }
         long now = System.currentTimeMillis();
         long sinceLast = now - lastScanAtMs[app];
-        long delay = OverlaySafety.scanDelayMs(debounceMs,
-                minIntervalMs, sinceLast);
+        // While a Search/Reels popup is up, leaving that surface
+        // must be seen immediately: no minimum interval.
+        long delay = (overlayKind == OVERLAY_REELS
+                || overlayKind == OVERLAY_SEARCH)
+                ? 0 : OverlaySafety.scanDelayMs(debounceMs,
+                        minIntervalMs, sinceLast);
         long at = now + delay;
         if (pendingScanApp == app && pendingScanAtMs <= at) {
             return; // earlier scan already queued; do not starve it
@@ -855,6 +898,8 @@ public class GateService extends AccessibilityService {
             boolean allowedSeen = false;
             boolean focusedSeen = false;
             boolean resultsSeen = false;
+            boolean resultsContentSeen = false;
+            float coverTopSeen = 0f;
             float barBottom = -1, navTop = -1;
             for (AccessibilityNodeInfo root : roots) {
                 boolean isSmall = Boolean.TRUE.equals(small.get(root));
@@ -865,7 +910,16 @@ public class GateService extends AccessibilityService {
                 if (r.allowedSurface && !isSmall) allowedSeen = true;
                 if (r.searchFocused) focusedSeen = true;
                 if (r.searchResults) resultsSeen = true;
+                if (r.searchResultsContent) {
+                    resultsContentSeen = true;
+                }
                 if (r.searchGrid) {
+                    if (r.coverTopFrac > 0
+                            && (coverTopSeen == 0
+                                    || r.coverTopFrac
+                                            < coverTopSeen)) {
+                        coverTopSeen = r.coverTopFrac;
+                    }
                     gridSeen = true;
                     if (r.searchBarBottomFrac > barBottom) {
                         barBottom = r.searchBarBottomFrac;
@@ -884,7 +938,7 @@ public class GateService extends AccessibilityService {
             // (profile/post/feed/DM/create) vetoes a stale
             // Search window/fragment: popup only on the actual
             // Search/Explore tab interface.
-            if (allowedSeen) {
+            if (allowedSeen && !resultsContentSeen) {
                 gridSeen = false;
                 surfaceSeen = false;
             }
@@ -893,12 +947,18 @@ public class GateService extends AccessibilityService {
                         || surfaceSeen != searchSurfaceActive
                         || focusedSeen != searchFocusedActive
                         || resultsSeen != searchResultsActive
+                        || resultsContentSeen
+                                != searchResultsContentActive
+                        || Math.abs(coverTopSeen
+                                - searchCoverTopFracState) > 0.01f
                         || Math.abs(barBottom - searchBarBottomFrac) > 0.01f
                         || Math.abs(navTop - searchNavTopFrac) > 0.01f;
                 searchGridActive = gridSeen;
                 searchSurfaceActive = surfaceSeen;
                 searchFocusedActive = focusedSeen;
                 searchResultsActive = resultsSeen;
+                searchResultsContentActive = resultsContentSeen;
+                searchCoverTopFracState = coverTopSeen;
                 if (!surfaceSeen || allowedSeen) {
                     searchContinueActive = false;
                     searchContinueAtMs = 0;
@@ -908,6 +968,17 @@ public class GateService extends AccessibilityService {
                     searchNavTopFrac = navTop;
                 }
                 if (changed) ensureOverlay(app);
+                if (resultsContentSeen
+                        && !shortFormAllowed(app,
+                                System.currentTimeMillis())) {
+                    // Submitted results: go straight to the
+                    // Accounts tab so only IDs show. The partial
+                    // cover below the account row stays as the
+                    // fallback until the tab switch lands.
+                    maybeTapAccountsTab(app);
+                } else if (!resultsContentSeen) {
+                    lastAccountsTapAtMs = 0;
+                }
             } else if (verdict == 1) {
                 resetSearchState();
             }
@@ -962,12 +1033,13 @@ public class GateService extends AccessibilityService {
             "view profile", "mute", "unmute", "home", "search",
             "explore", "reels", "profile", "create", "messages",
             "search and explore", "more options", "follow",
+            "accounts",
             "following", "followers", "edit profile",
             "share profile",
     };
     private static final String[] DESC_CONTAINS = {
             "original audio", "reels player", "shorts player",
-            "view story", "search instagram",
+            "view story", "search instagram", "search with",
     };
 
     private static String sanitizeDesc(String raw) {
@@ -1211,6 +1283,9 @@ public class GateService extends AccessibilityService {
                 if (!(overlayRoot != null && overlayApp == app
                         && overlayKind == OVERLAY_SEARCH)) {
                     showSearchCover(app);
+                } else if (Math.abs(overlayTopFrac
+                        - searchCoverTopFracState) > 0.01f) {
+                    showSearchCover(app);
                 } else {
                     refreshOverlayParamsIfChanged();
                 }
@@ -1368,7 +1443,7 @@ public class GateService extends AccessibilityService {
         long scanEveryMs = 1_200;
         for (int app = 0; app < Prefs.APP_COUNT; app++) {
             if (appForeground[app] && !shortFormAllowed(app, now)) {
-                scanEveryMs = 350;
+                scanEveryMs = 250;
                 break;
             }
         }
@@ -1861,6 +1936,16 @@ public class GateService extends AccessibilityService {
         // and no grid strip peeks out.
         int[] b = OverlaySafety.computeBounds(screenW, screenH,
                 insetL, insetT, insetR, insetB);
+        if (overlayTopFrac > 0f) {
+            // Partial cover (submitted search results): starts
+            // below the query/tabs/account row so IDs stay
+            // visible and tappable, content below is covered
+            // to the nav-bar edge.
+            int topPx = Math.round(b[3]
+                    * Math.min(0.6f, overlayTopFrac));
+            b[1] += topPx;
+            b[3] = Math.max(1, b[3] - topPx);
+        }
         lastScreenW = screenW; lastScreenH = screenH;
         lastInsetL = insetL; lastInsetT = insetT;
         lastInsetR = insetR; lastInsetB = insetB;
@@ -1913,7 +1998,7 @@ public class GateService extends AccessibilityService {
     private void refreshOverlayParamsIfChanged() {
         if (overlayRoot == null || wm == null) return;
         if (overlayKind == OVERLAY_SEARCH) {
-            overlayTopFrac = searchCoverTopFrac();
+            overlayTopFrac = searchCoverTopFracState;
             overlayBottomFrac = 1f;
         }
         String before = lastParamsSig;
@@ -2558,9 +2643,9 @@ public class GateService extends AccessibilityService {
     }
 
     private float searchCoverTopFrac() {
-        float top = searchBarBottomFrac > 0
-                ? searchBarBottomFrac : 0.14f;
-        return Math.max(0.06f, Math.min(0.30f, top));
+        // 0 = full cover (Explore). Submitted results cover
+        // only below the account row (IDs stay visible).
+        return searchCoverTopFracState;
     }
 
     private float searchCoverBottomFrac() {
@@ -2581,7 +2666,10 @@ public class GateService extends AccessibilityService {
         LinearLayout col = overlayContent(root);
 
         col.addView(Ui.logoView(this, 48));
-        TextView title = Ui.text(this, "Explore is covered",
+        TextView title = Ui.text(this,
+                searchResultsContentActive
+                        ? "Content is covered"
+                        : "Explore is covered",
                 30, Ui.TEXT, true);
         Ui.center(title);
         col.addView(title, Ui.margins(Ui.lp(
@@ -2590,8 +2678,11 @@ public class GateService extends AccessibilityService {
                 0, Ui.dp(this, 14), 0, 0));
 
         TextView body = Ui.text(this,
-                "The Explore grid stays covered.\n"
-                        + "Continue to search for people and profiles.",
+                searchResultsContentActive
+                        ? "Accounts above stay visible.\n"
+                                + "Posts and Reels here stay covered."
+                        : "The Explore grid stays covered.\n"
+                                + "Continue to search for people and profiles.",
                 17, Color.argb(235, 255, 255, 255), false);
         Ui.center(body);
         body.setLineSpacing(0, 1.35f);
@@ -2622,7 +2713,7 @@ public class GateService extends AccessibilityService {
         col.addView(homeBtn);
 
         showOverlay(root, app, OVERLAY_SEARCH,
-                searchCoverTopFrac(), 1f);
+                searchCoverTopFracState, 1f);
         if (overlayKind == OVERLAY_SEARCH && overlayApp == app) {
             searchContinueButton = continueBtn;
             searchBodyText = body;
@@ -2661,6 +2752,130 @@ public class GateService extends AccessibilityService {
             scheduleShortFormScanUrgent(app);
             ensureOverlay(app);
         }, OverlaySafety.SEARCH_CONTINUE_GRACE_MS + 150);
+    }
+
+    /**
+     * Switch submitted search results to the Accounts tab so
+     * only IDs show, never the For-you post/Reel grid. Matches
+     * the tab's own label only; no user content is read/stored.
+     * Throttled; the partial content cover remains the fallback
+     * if the tab cannot be found or tapped.
+     */
+    private void maybeTapAccountsTab(final int app) {
+        long now = System.currentTimeMillis();
+        if (now - lastAccountsTapAtMs < 3_000) return;
+        lastAccountsTapAtMs = now;
+        handler.post(() -> {
+            if (!isForeground(app)
+                    || shortFormAllowed(app,
+                            System.currentTimeMillis())) return;
+            if (tapAccountsTab()) {
+                handler.postDelayed(() -> {
+                    lastScanAtMs[app] = 0;
+                    scheduleShortFormScanUrgent(app);
+                }, 350);
+            }
+        });
+    }
+
+    private boolean tapAccountsTab() {
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo w : windows) {
+                    AccessibilityNodeInfo root = null;
+                    try { root = w.getRoot(); } catch (Exception ignored) {}
+                    boolean keep = false;
+                    if (root != null) {
+                        try {
+                            CharSequence pkg = root.getPackageName();
+                            keep = pkg != null && Prefs.APP_PACKAGES[
+                                    Prefs.APP_INSTAGRAM]
+                                            .equals(pkg.toString())
+                                    && w.getType() == AccessibilityWindowInfo
+                                            .TYPE_APPLICATION;
+                        } catch (Exception ignored) {}
+                    }
+                    if (keep) roots.add(root);
+                    else if (root != null) {
+                        try { root.recycle(); } catch (Exception ignored) {}
+                    }
+                    try { w.recycle(); } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception ignored) {}
+        boolean tapped = false;
+        for (AccessibilityNodeInfo root : roots) {
+            ArrayDeque<AccessibilityNodeInfo> queue =
+                    new ArrayDeque<>();
+            queue.add(root);
+            int visited = 0;
+            while (!queue.isEmpty() && !tapped
+                    && visited < ShortFormDetector.MAX_NODES) {
+                AccessibilityNodeInfo node = queue.removeFirst();
+                visited++;
+                try {
+                    CharSequence descCs =
+                            node.getContentDescription();
+                    String desc = descCs == null ? ""
+                            : descCs.toString().trim();
+                    boolean accounts = desc.equalsIgnoreCase(
+                            "Accounts");
+                    if (!accounts) {
+                        // Tab label text, compared and discarded.
+                        CharSequence textCs = node.getText();
+                        accounts = textCs != null
+                                && textCs.toString().trim()
+                                        .equalsIgnoreCase("Accounts");
+                    }
+                    if (accounts && node.isVisibleToUser()) {
+                        AccessibilityNodeInfo target = node;
+                        // Tap the clickable ancestor (the tab).
+                        for (int i = 0; i < 4 && target != null
+                                && !target.isClickable(); i++) {
+                            AccessibilityNodeInfo parent =
+                                    target.getParent();
+                            if (target != node) {
+                                try { target.recycle(); }
+                                catch (Exception ignored) {}
+                            }
+                            target = parent;
+                        }
+                        if (target != null) {
+                            tapped = target.performAction(
+                                    AccessibilityNodeInfo
+                                            .ACTION_CLICK);
+                            if (target != node) {
+                                try { target.recycle(); }
+                                catch (Exception ignored) {}
+                            }
+                        }
+                    }
+                    if (!tapped) {
+                        for (int i = 0;
+                                i < node.getChildCount(); i++) {
+                            AccessibilityNodeInfo child =
+                                    node.getChild(i);
+                            if (child != null) queue.add(child);
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (node != root) {
+                        try { node.recycle(); }
+                        catch (Exception ignored) {}
+                    }
+                }
+            }
+            while (!queue.isEmpty()) {
+                try { queue.removeFirst().recycle(); }
+                catch (Exception ignored) {}
+            }
+            try { root.recycle(); } catch (Exception ignored) {}
+            if (tapped) break;
+        }
+        return tapped;
     }
 
     /** Tap/focus Instagram's own search field; reads no text. */
@@ -2801,9 +3016,15 @@ public class GateService extends AccessibilityService {
                 System.currentTimeMillis() + 2_500;
         dismissOverlay();
         if (app >= 0) {
-            // If he is still in Reels/Shorts once back-navigation
-            // settles, the popup returns.
-            handler.postDelayed(() -> scheduleShortFormScan(app), 2_600);
+            // Landing surface decides at once: Search re-covers,
+            // still-in-Reels re-blocks after suppression. No
+            // 2.6s blind window.
+            for (long delay : new long[]{300, 900, 2_600}) {
+                handler.postDelayed(() -> {
+                    lastScanAtMs[app] = 0;
+                    scheduleShortFormScanUrgent(app);
+                }, delay);
+            }
         }
         if (!performGlobalAction(GLOBAL_ACTION_BACK)) {
             handler.postDelayed(

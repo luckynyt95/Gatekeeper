@@ -2316,6 +2316,87 @@ public class TestMain {
             check("DM search never covered",
                     !ShortFormDetector.scanResult(IG, dmSearch,
                             false).searchGrid);
+            // Submitted search results ("For you"): account row
+            // with Following button + large Reel/post thumbnails
+            // below. Content grid covered below the IDs; the
+            // Following button must not exempt it.
+            ShortFormDetector.Node resThumb = node(
+                    "com.instagram.android:id/image_preview",
+                    "android.widget.ImageView", "reel by");
+            resThumb.wFrac = 0.42f; resThumb.hFrac = 0.24f;
+            resThumb.topFrac = 0.25f;
+            ShortFormDetector.Node resThumb2 = node(
+                    "com.instagram.android:id/clips_thumbnail",
+                    "android.widget.ImageView", "reel by");
+            resThumb2.wFrac = 0.42f; resThumb2.hFrac = 0.24f;
+            resThumb2.topFrac = 0.25f;
+            ShortFormDetector.Node forYou = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.EditText", "search"),
+                    node("com.instagram.android:id/search_results",
+                            "", "",
+                            node("", "", "following"),
+                            resThumb, resThumb2),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true)));
+            ShortFormDetector.Result forYouRes =
+                    ShortFormDetector.scanResult(IG, forYou, false);
+            check("results For-you content covered",
+                    forYouRes.verdict == 0 && forYouRes.searchGrid
+                            && forYouRes.searchResultsContent);
+            check("results cover below account row",
+                    forYouRes.coverTopFrac > 0.16f
+                            && forYouRes.coverTopFrac < 0.30f);
+            // Accounts-only results: IDs list, no content grid.
+            ShortFormDetector.Node accountsOnly = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.EditText", "search"),
+                    node("com.instagram.android:id/search_results",
+                            "", "",
+                            node("", "", "following"),
+                            node("", "", "follow")),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true)));
+            check("accounts-only results usable",
+                    !ShortFormDetector.scanResult(IG,
+                            accountsOnly, false).searchGrid);
+            // Explore with only search bar + selected tab (no
+            // explore/grid IDs in this Instagram build): covered.
+            ShortFormDetector.Node exploreBarTab = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.EditText",
+                            "search with meta ai"),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true),
+                    node("com.instagram.android:id/feed_tab",
+                            "", "home"),
+                    node("com.instagram.android:id/clips_tab",
+                            "", "reels"),
+                    node("com.instagram.android:id/profile_tab",
+                            "", "profile")));
+            check("explore bar+tab covered",
+                    ShortFormDetector.scanResult(IG,
+                            exploreBarTab, false).searchGrid);
+            // Profile page (followers stats) with thumbnails and
+            // stale selected Search tab: never covered.
+            ShortFormDetector.Node profilePage = pad(node("",
+                    "FrameLayout", "",
+                    node("", "", "following"),
+                    node("", "", "followers"),
+                    node("com.instagram.android:id/search_results",
+                            "", "", resThumb),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true)));
+            check("profile page never covered",
+                    !ShortFormDetector.scanResult(IG,
+                            profilePage, false).searchGrid);
             check("fade-out smooth but immediate",
                     OverlaySafety.OVERLAY_FADE_OUT_MS >= 100
                             && OverlaySafety.OVERLAY_FADE_OUT_MS <= 220);

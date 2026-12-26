@@ -262,7 +262,7 @@ final class OverlaySafety {
     /** Fade-out when leaving Search/Reels for an allowed
      *  surface. The window stops taking touches immediately;
      *  only the visual fade runs, so there is no lag or trap. */
-    static final long OVERLAY_FADE_OUT_MS = 160;
+    static final long OVERLAY_FADE_OUT_MS = 120;
 
     /**
      * Grace after "Continue to search": the popup is already gone
