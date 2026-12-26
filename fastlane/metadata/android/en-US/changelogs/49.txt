@@ -1,1 +1,0 @@
-Search cover now appears only on the Search/Explore tab. Profiles, posts, feed, stories, messages and create are never covered, including profiles opened from search. Opened Reels remain blocked. Popup fades out smoothly and immediately when leaving Search or Reels.
