@@ -2107,6 +2107,57 @@ public class TestMain {
             check("v1.23 landscape side nav scrim",
                     land.size() == 2
                             && land.get(1)[0] + land.get(1)[2] == 1604);
+            // v1.25 exact fill: bar-only insets. Mandatory
+            // gesture areas (taller/wider than the bars) must
+            // not shrink the popup inside the bar edges.
+            int[] barIn = OverlaySafety.barOnlyInsets(
+                    new int[]{0, 82, 0, 0}, new int[]{0, 0, 0, 89});
+            check("v1.25 bar insets status+nav exact",
+                    barIn[0] == 0 && barIn[1] == 82
+                            && barIn[2] == 0 && barIn[3] == 89);
+            barIn = OverlaySafety.barOnlyInsets(
+                    new int[]{0, 60, 0, 0}, new int[]{0, 0, 89, 0});
+            check("v1.25 landscape bar insets exact",
+                    barIn[1] == 60 && barIn[2] == 89
+                            && barIn[0] == 0 && barIn[3] == 0);
+            check("v1.25 null/negative insets safe",
+                    OverlaySafety.barOnlyInsets(null,
+                            new int[]{-5, 0, 0, 40})[3] == 40
+                            && OverlaySafety.barOnlyInsets(null, null)[1]
+                                    == 0);
+            // Tiling invariant: main popup + bar scrims cover
+            // the WHOLE display with no gap and no overlap, for
+            // portrait/landscape/gesture/3-button geometries.
+            int[][] geoms = {
+                    {720, 1604, 0, 82, 0, 89},
+                    {1080, 2400, 0, 80, 0, 30},
+                    {1080, 2400, 0, 80, 0, 132},
+                    {1604, 720, 0, 60, 89, 0},
+                    {1604, 720, 89, 60, 0, 0},
+                    {1080, 2400, 0, 0, 0, 0}};
+            boolean tiles = true;
+            for (int[] g : geoms) {
+                int[] m = OverlaySafety.computeBounds(
+                        g[0], g[1], g[2], g[3], g[4], g[5]);
+                long area = (long) m[2] * m[3];
+                for (int[] strip : OverlaySafety.barScrimStrips(
+                        g[0], g[1], g[2], g[3], g[4], g[5])) {
+                    area += (long) strip[2] * strip[3];
+                    // No strip may overlap the main popup.
+                    boolean overlap = strip[0] < m[0] + m[2]
+                            && strip[0] + strip[2] > m[0]
+                            && strip[1] < m[1] + m[3]
+                            && strip[1] + strip[3] > m[1];
+                    if (overlap) tiles = false;
+                }
+                if (area != (long) g[0] * g[1]) tiles = false;
+                // Popup edges land exactly on the bar edges.
+                if (m[0] != g[2] || m[1] != g[3]
+                        || m[0] + m[2] != g[0] - g[4]
+                        || m[1] + m[3] != g[1] - g[5]) tiles = false;
+            }
+            check("v1.25 popup+scrims tile display, no gaps",
+                    tiles);
             coverBar.focused = true;
             check("v1.20 typing uncovers search",
                     !ShortFormDetector.scanResult(IG, coverGrid, false)

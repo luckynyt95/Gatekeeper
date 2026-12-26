@@ -169,6 +169,31 @@ final class OverlaySafety {
                 Math.max(boundsH, realH)};
     }
 
+    /**
+     * Insets that define the area BETWEEN the system bars:
+     * status bar + navigation bar only, max per side.
+     * Mandatory/system-gesture insets must NOT be unioned in:
+     * the home/back gesture areas are taller/wider than the
+     * bars themselves, so unioning them shrank the popup
+     * inside the bar edges and left uncovered gaps of the
+     * guarded app showing between popup and bars (v1.24).
+     * The nav bar strip itself (covered by the non-touchable
+     * scrim) is where swipe-up starts, so gestures still pass.
+     * @param status {l,t,r,b} status-bar insets
+     * @param nav    {l,t,r,b} navigation-bar insets
+     * @return {l,t,r,b} bar-only insets
+     */
+    static int[] barOnlyInsets(int[] status, int[] nav) {
+        int[] out = new int[4];
+        for (int i = 0; i < 4; i++) {
+            int a = status != null && i < status.length
+                    ? status[i] : 0;
+            int b = nav != null && i < nav.length ? nav[i] : 0;
+            out[i] = Math.max(0, Math.max(a, b));
+        }
+        return out;
+    }
+
     /** Whole real display, including behind system bars. */
     static int[] fullScreenBounds(int screenW, int screenH) {
         return new int[]{0, 0, Math.max(1, screenW),

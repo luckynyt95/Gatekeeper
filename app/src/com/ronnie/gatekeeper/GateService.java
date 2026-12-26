@@ -1783,12 +1783,21 @@ public class GateService extends AccessibilityService {
             if (Build.VERSION.SDK_INT >= 30) {
                 WindowMetrics metrics = wm.getMaximumWindowMetrics();
                 Rect bounds = metrics.getBounds();
-                android.graphics.Insets insets = metrics.getWindowInsets()
-                        .getInsetsIgnoringVisibility(
-                                WindowInsets.Type.statusBars()
-                                        | WindowInsets.Type.navigationBars()
-                                        | WindowInsets.Type
-                                                .mandatorySystemGestures());
+                // Bar insets ONLY. Unioning mandatorySystemGestures
+                // (home/back gesture areas, larger than the bars)
+                // shrank the popup inside the bar edges, leaving
+                // uncovered gaps next to the bars (v1.24 bug).
+                android.graphics.Insets statusInsets = metrics
+                        .getWindowInsets().getInsetsIgnoringVisibility(
+                                WindowInsets.Type.statusBars());
+                android.graphics.Insets navInsets = metrics
+                        .getWindowInsets().getInsetsIgnoringVisibility(
+                                WindowInsets.Type.navigationBars());
+                int[] barInsets = OverlaySafety.barOnlyInsets(
+                        new int[]{statusInsets.left, statusInsets.top,
+                                statusInsets.right, statusInsets.bottom},
+                        new int[]{navInsets.left, navInsets.top,
+                                navInsets.right, navInsets.bottom});
                 int realW = 0, realH = 0;
                 try {
                     DisplayMetrics dm = new DisplayMetrics();
@@ -1800,10 +1809,10 @@ public class GateService extends AccessibilityService {
                         bounds.width(), bounds.height(), realW, realH);
                 screenW = size[0];
                 screenH = size[1];
-                insetL = insets.left;
-                insetT = insets.top;
-                insetR = insets.right;
-                insetB = insets.bottom;
+                insetL = barInsets[0];
+                insetT = barInsets[1];
+                insetR = barInsets[2];
+                insetB = barInsets[3];
             }
         } catch (Exception ignored) {}
         if (screenW <= 0 || screenH <= 0) {
@@ -1863,13 +1872,15 @@ public class GateService extends AccessibilityService {
                 OverlaySafety.overlayWindowType(canDraw),
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                        | WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         // No fullscreen/hide-navigation flags, ever: system bars
-        // stay native. setFitInsetsTypes(0) stops WindowManager
+        // stay native. No FLAG_FORCE_NOT_FULLSCREEN either: it can
+        // make WindowManager inset the frame below the status bar
+        // a second time on top of the exact y/height above,
+        // leaving a gap (v1.24). setFitInsetsTypes(0) stops WM
         // shrinking the window a second time; bounds above are
         // already exact.
         p.systemUiVisibility = 0;
@@ -1881,7 +1892,7 @@ public class GateService extends AccessibilityService {
             p.layoutInDisplayCutoutMode = WindowManager
                     .LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        p.gravity = Gravity.TOP | Gravity.START;
+        p.gravity = Gravity.TOP | Gravity.LEFT;
         p.x = b[0];
         p.y = b[1];
         lastParamsSig = screenW + "x" + screenH + ":"
@@ -2018,8 +2029,6 @@ public class GateService extends AccessibilityService {
                                     | WindowManager.LayoutParams
                                             .FLAG_LAYOUT_NO_LIMITS
                                     | WindowManager.LayoutParams
-                                            .FLAG_FORCE_NOT_FULLSCREEN
-                                    | WindowManager.LayoutParams
                                             .FLAG_NOT_TOUCHABLE
                                     | WindowManager.LayoutParams
                                             .FLAG_NOT_FOCUSABLE,
@@ -2034,7 +2043,7 @@ public class GateService extends AccessibilityService {
                         .LayoutParams
                         .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             }
-            p.gravity = Gravity.TOP | Gravity.START;
+            p.gravity = Gravity.TOP | Gravity.LEFT;
             p.x = strip[0];
             p.y = strip[1];
             try {

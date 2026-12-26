@@ -1,0 +1,1 @@
+Gate and block popups now fill the screen exactly between the status bar and navigation bar, with no gaps. Navigation keys stay visible and work over the popup. Search cover still appears only on the Search/Explore tab; profiles and other surfaces are never covered.
