@@ -166,6 +166,7 @@ public class GateService extends AccessibilityService {
     private boolean searchResultsActive;
     private long searchContinueAtMs;
     private TextView searchContinueButton;
+    private View fadingRoot; // fade-out in progress, non-touchable
     private TextView searchBodyText;
 
     private void resetSearchState() {
@@ -512,7 +513,10 @@ public class GateService extends AccessibilityService {
                         && !prefs.hasSession(entering)) {
                     overlaySuppressed = false;
                 }
-                if (!overlaySuppressed) ensureOverlay(entering);
+                if (!overlaySuppressed) {
+                    ensureOverlay(entering);
+                    scheduleShortFormScanUrgent(entering);
+                }
             }
             return;
         }
@@ -716,11 +720,11 @@ public class GateService extends AccessibilityService {
                                        long minIntervalMs) {
         if (overlayKind == OVERLAY_GATE
                 || overlayKind == OVERLAY_CELEBRATE
-                || overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_APP_BLOCK) {
             return; // covered already; scanning only adds lag
-            // OVERLAY_SEARCH still scans: leaving Search, typing,
-            // results and previews must all be seen.
+            // OVERLAY_SEARCH / OVERLAY_REELS still scan: leaving
+            // Search or the viewer for an allowed surface must
+            // drop the popup immediately, with no lag.
         }
         long now = System.currentTimeMillis();
         long sinceLast = now - lastScanAtMs[app];
@@ -747,7 +751,6 @@ public class GateService extends AccessibilityService {
         if (!isForeground(app) || overlaySuppressed) return;
         if (overlayKind == OVERLAY_GATE
                 || overlayKind == OVERLAY_CELEBRATE
-                || overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_APP_BLOCK) return;
         // Scan EVERY application window of the guarded app, not
         // just the active/focused one: the Reel preview is a
@@ -849,6 +852,7 @@ public class GateService extends AccessibilityService {
             });
             boolean gridSeen = false;
             boolean surfaceSeen = false;
+            boolean allowedSeen = false;
             boolean focusedSeen = false;
             boolean resultsSeen = false;
             float barBottom = -1, navTop = -1;
@@ -858,6 +862,7 @@ public class GateService extends AccessibilityService {
                 ShortFormDetector.Result r =
                         ShortFormDetector.scanResult(app, tree, isSmall);
                 if (r.searchSurface) surfaceSeen = true;
+                if (r.allowedSurface && !isSmall) allowedSeen = true;
                 if (r.searchFocused) focusedSeen = true;
                 if (r.searchResults) resultsSeen = true;
                 if (r.searchGrid) {
@@ -875,8 +880,17 @@ public class GateService extends AccessibilityService {
                 if (v == 0) verdict = 0;
                 else if (isSmall) smallInconclusive = true;
             }
+            // An allowed surface in any full-screen window
+            // (profile/post/feed/DM/create) vetoes a stale
+            // Search window/fragment: popup only on the actual
+            // Search/Explore tab interface.
+            if (allowedSeen) {
+                gridSeen = false;
+                surfaceSeen = false;
+            }
             if (app == Prefs.APP_INSTAGRAM && verdict == 0) {
                 boolean changed = gridSeen != searchGridActive
+                        || surfaceSeen != searchSurfaceActive
                         || focusedSeen != searchFocusedActive
                         || resultsSeen != searchResultsActive
                         || Math.abs(barBottom - searchBarBottomFrac) > 0.01f
@@ -885,7 +899,7 @@ public class GateService extends AccessibilityService {
                 searchSurfaceActive = surfaceSeen;
                 searchFocusedActive = focusedSeen;
                 searchResultsActive = resultsSeen;
-                if (!surfaceSeen) {
+                if (!surfaceSeen || allowedSeen) {
                     searchContinueActive = false;
                     searchContinueAtMs = 0;
                 }
@@ -947,7 +961,9 @@ public class GateService extends AccessibilityService {
             "like", "comment", "share", "repost", "report",
             "view profile", "mute", "unmute", "home", "search",
             "explore", "reels", "profile", "create", "messages",
-            "search and explore", "more options",
+            "search and explore", "more options", "follow",
+            "following", "followers", "edit profile",
+            "share profile",
     };
     private static final String[] DESC_CONTAINS = {
             "original audio", "reels player", "shorts player",
@@ -1200,7 +1216,14 @@ public class GateService extends AccessibilityService {
                 }
             } else if (overlayRoot != null && overlayApp == app
                     && overlayKind != OVERLAY_CELEBRATE) {
-                dismissOverlay();
+                // Leaving Search/Reels for an allowed surface:
+                // touches stop now, visual fades out smoothly.
+                if (overlayKind == OVERLAY_SEARCH
+                        || overlayKind == OVERLAY_REELS) {
+                    dismissOverlaySmooth();
+                } else {
+                    dismissOverlay();
+                }
             }
             return;
         }
@@ -1350,7 +1373,8 @@ public class GateService extends AccessibilityService {
             }
         }
         if ((overlayRoot == null
-                || overlayKind == OVERLAY_SEARCH)
+                || overlayKind == OVERLAY_SEARCH
+                || overlayKind == OVERLAY_REELS)
                 && !overlaySuppressed) {
             for (int app = 0; app < Prefs.APP_COUNT; app++) {
                 if (appForeground[app]
@@ -1417,7 +1441,7 @@ public class GateService extends AccessibilityService {
                         && overlayApp == app
                         && (!shortForm[app]
                                 || shortFormAllowed(app, now))) {
-                    dismissOverlay();
+                    dismissOverlaySmooth();
                 }
             }
 
@@ -1425,7 +1449,7 @@ public class GateService extends AccessibilityService {
                     && state == STATE_SESSION
                     && (!shouldCoverSearchNow()
                             || shortFormAllowed(app, now))) {
-                dismissOverlay();
+                dismissOverlaySmooth();
             }
             // Back on the unfocused Explore grid after searching
             // (Continue grace over): cover it again.
@@ -2047,7 +2071,69 @@ public class GateService extends AccessibilityService {
         }
     }
 
+    /**
+     * Smooth fade-out for leaving Search/Reels to an allowed
+     * surface. State clears and touches stop immediately (the
+     * window becomes non-touchable before animating), so the
+     * surface underneath is usable with zero lag; only the
+     * 160ms visual fade remains. Safety dismissals elsewhere
+     * stay instant via dismissOverlay().
+     */
+    private void dismissOverlaySmooth() {
+        final View root = overlayRoot;
+        if (root == null || wm == null) { dismissOverlay(); return; }
+        dismissBarScrims();
+        overlayRoot = null;
+        overlayApp = -1;
+        overlayKind = OVERLAY_NONE;
+        overlayTopFrac = 0f;
+        overlayBottomFrac = 1f;
+        blockBody = null;
+        gateScrollSub = null;
+        gateRefresh = null;
+        searchContinueButton = null;
+        searchBodyText = null;
+        removeFadingRoot();
+        fadingRoot = root;
+        try {
+            WindowManager.LayoutParams p =
+                    (WindowManager.LayoutParams)
+                            root.getLayoutParams();
+            if (p != null) {
+                p.flags |= WindowManager.LayoutParams
+                        .FLAG_NOT_TOUCHABLE;
+                wm.updateViewLayout(root, p);
+            }
+        } catch (Exception ignored) {}
+        root.animate().cancel();
+        root.animate().alpha(0f)
+                .setDuration(OverlaySafety.OVERLAY_FADE_OUT_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    if (fadingRoot == root) fadingRoot = null;
+                    try { wm.removeViewImmediate(root); }
+                    catch (Exception ignored) {
+                        try { wm.removeView(root); }
+                        catch (Exception ignored2) {}
+                    }
+                })
+                .start();
+    }
+
+    private void removeFadingRoot() {
+        if (fadingRoot != null && wm != null) {
+            fadingRoot.animate().cancel();
+            try { wm.removeViewImmediate(fadingRoot); }
+            catch (Exception ignored) {
+                try { wm.removeView(fadingRoot); }
+                catch (Exception ignored2) {}
+            }
+        }
+        fadingRoot = null;
+    }
+
     private void dismissOverlay() {
+        removeFadingRoot();
         dismissBarScrims();
         if (overlayRoot != null && wm != null) {
             overlayRoot.animate().cancel();

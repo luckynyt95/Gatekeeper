@@ -2119,6 +2119,155 @@ public class TestMain {
             check("v1.20 search results usable",
                     !ShortFormDetector.scanResult(IG, results, false)
                             .searchGrid);
+
+            // v1.24: profile opened from search. Search tab stays
+            // selected and stale search/explore markers may remain,
+            // rectangular Reels thumbnails fill the grid below the
+            // profile — none of that may pop the cover/block.
+            ShortFormDetector.Node thumb1 = node(
+                    "com.instagram.android:id/image_preview",
+                    "android.widget.ImageView", "reel by");
+            thumb1.wFrac = 0.33f; thumb1.hFrac = 0.25f;
+            thumb1.topFrac = 0.45f;
+            ShortFormDetector.Node thumb2 = node(
+                    "com.instagram.android:id/clips_thumbnail",
+                    "android.widget.ImageView", "reel by");
+            thumb2.wFrac = 0.33f; thumb2.hFrac = 0.25f;
+            thumb2.topFrac = 0.45f;
+            ShortFormDetector.Node profileFromSearch = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/action_bar_search_edit_text",
+                            "android.widget.Button", "search"),
+                    node("com.instagram.android:id/explore_grid",
+                            "", "", thumb1),
+                    node("com.instagram.android:id/profile_header",
+                            "", "",
+                            node("com.instagram.android:id/profile_avatar",
+                                    "", ""),
+                            node("com.instagram.android:id/profile_username",
+                                    "", ""),
+                            node("", "", "follow"),
+                            node("", "", "followers")),
+                    node("com.instagram.android:id/profile_media_grid",
+                            "", "", thumb2,
+                            node("com.instagram.android:id/clips_view_count",
+                                    "", ""),
+                            node("com.instagram.android:id/clips_action_bar",
+                                    "", "")),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true),
+                    node("com.instagram.android:id/feed_tab",
+                            "", "home"),
+                    node("com.instagram.android:id/clips_tab",
+                            "", "reels"),
+                    node("com.instagram.android:id/profile_tab",
+                            "", "profile")));
+            ShortFormDetector.Result profRes =
+                    ShortFormDetector.scanResult(IG,
+                            profileFromSearch, false);
+            check("v1.24 profile from search no popup",
+                    profRes.verdict == 0 && !profRes.searchGrid
+                            && !profRes.searchSurface
+                            && profRes.allowedSurface);
+            // Thumbnails + selected Search tab alone, profile
+            // known only by follow/followers controls: no cover.
+            ShortFormDetector.Node profileThumbsOnly = pad(node("",
+                    "FrameLayout", "",
+                    node("", "", "follow"),
+                    node("", "", "followers"),
+                    node("com.instagram.android:id/media_grid",
+                            "", "",
+                            node("com.instagram.android:id/image_preview",
+                                    "android.widget.ImageView",
+                                    "reel by"),
+                            node("com.instagram.android:id/clips_thumbnail",
+                                    "", "")),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true)));
+            check("v1.24 profile thumbnails never trigger",
+                    !ShortFormDetector.scanResult(IG,
+                            profileThumbsOnly, false).searchGrid
+                            && ShortFormDetector.scan(IG,
+                                    profileThumbsOnly) == 0);
+            // Post / DM / create / feed with stale selected
+            // Search tab: never covered.
+            for (String allowedId : new String[]{
+                    "post_detail", "direct_thread",
+                    "creation_container", "feed_container"}) {
+                ShortFormDetector.Node allowed = pad(node("",
+                        "FrameLayout", "",
+                        node("com.instagram.android:id/search_bar",
+                                "", ""),
+                        node("com.instagram.android:id/explore_grid",
+                                "", ""),
+                        node("com.instagram.android:id/" + allowedId,
+                                "", ""),
+                        new ShortFormDetector.Node(
+                                "com.instagram.android:id/search_tab",
+                                "", "search and explore",
+                                true, true)));
+                check("v1.24 " + allowedId + " never covered",
+                        !ShortFormDetector.scanResult(IG, allowed,
+                                false).searchGrid);
+            }
+            // Explore tab itself still covered.
+            check("v1.24 explore tab still covered",
+                    ShortFormDetector.scanResult(IG, coverGrid,
+                            false).searchGrid);
+            // Reel opened from the searched profile: viewer flags.
+            ShortFormDetector.Node reelFromProfile = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/profile_header",
+                            "", ""),
+                    node("com.instagram.android:id/clips_viewer_view_pager",
+                            "", ""),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true)));
+            eq("v1.24 reel opened from profile flagged",
+                    ShortFormDetector.scan(IG, reelFromProfile), 1);
+            // Viewer marker nested inside a profile grid thumbnail
+            // is a stale/entry fragment, never the viewer.
+            ShortFormDetector.Node staleInGrid = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/profile_header",
+                            "", ""),
+                    node("com.instagram.android:id/profile_media_grid",
+                            "", "",
+                            node("com.instagram.android:id/clips_viewer_view_pager",
+                                    "", ""))));
+            eq("v1.24 stale viewer in profile grid ignored",
+                    ShortFormDetector.scan(IG, staleInGrid), 0);
+            // Regression matrix: popup strictly Search tab +
+            // opened Reels; every other surface stays clear.
+            ShortFormDetector.Node storyFromSearch = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/reel_viewer_container",
+                            "", ""),
+                    new ShortFormDetector.Node(
+                            "com.instagram.android:id/search_tab",
+                            "", "search and explore", true, true)));
+            check("v1.24 story never covered/blocked",
+                    ShortFormDetector.scan(IG, storyFromSearch) == 0
+                            && !ShortFormDetector.scanResult(IG,
+                                    storyFromSearch, false)
+                                    .searchGrid);
+            ShortFormDetector.Node dmSearch = pad(node("",
+                    "FrameLayout", "",
+                    node("com.instagram.android:id/direct_inbox",
+                            "", ""),
+                    node("com.instagram.android:id/search_bar",
+                            "", ""),
+                    node("com.instagram.android:id/image_preview",
+                            "android.widget.ImageView", "reel by")));
+            check("v1.24 DM search never covered",
+                    !ShortFormDetector.scanResult(IG, dmSearch,
+                            false).searchGrid);
+            check("v1.24 fade-out smooth but immediate",
+                    OverlaySafety.OVERLAY_FADE_OUT_MS >= 100
+                            && OverlaySafety.OVERLAY_FADE_OUT_MS <= 220);
         }
 
         // ---- v4.1 arbiter: fail toward gone

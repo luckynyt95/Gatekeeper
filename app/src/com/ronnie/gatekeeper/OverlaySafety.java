@@ -234,6 +234,11 @@ final class OverlaySafety {
     /** Short overlay fade; content is never staggered in. */
     static final long OVERLAY_FADE_MS = 240;
 
+    /** Fade-out when leaving Search/Reels for an allowed
+     *  surface. The window stops taking touches immediately;
+     *  only the visual fade runs, so there is no lag or trap. */
+    static final long OVERLAY_FADE_OUT_MS = 160;
+
     /**
      * Grace after "Continue to search": the popup is already gone
      * and Instagram's search field is being focused. A scan in

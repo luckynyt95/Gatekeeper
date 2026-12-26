@@ -95,22 +95,32 @@ final class ShortFormDetector {
         final boolean searchSurface;
         final boolean searchResults;
         final boolean searchFocused;
+        final boolean allowedSurface; // profile/feed/post/DM/...
         final float searchBarBottomFrac; // -1 unknown
         final float navTopFrac;          // -1 unknown
         Result(int verdict, boolean searchGrid,
                float searchBarBottomFrac, float navTopFrac) {
-            this(verdict, searchGrid, false, false, false,
+            this(verdict, searchGrid, false, false, false, false,
                     searchBarBottomFrac, navTopFrac);
         }
         Result(int verdict, boolean searchGrid,
                boolean searchSurface, boolean searchResults,
                boolean searchFocused, float searchBarBottomFrac,
                float navTopFrac) {
+            this(verdict, searchGrid, searchSurface, searchResults,
+                    searchFocused, false, searchBarBottomFrac,
+                    navTopFrac);
+        }
+        Result(int verdict, boolean searchGrid,
+               boolean searchSurface, boolean searchResults,
+               boolean searchFocused, boolean allowedSurface,
+               float searchBarBottomFrac, float navTopFrac) {
             this.verdict = verdict;
             this.searchGrid = searchGrid;
             this.searchSurface = searchSurface;
             this.searchResults = searchResults;
             this.searchFocused = searchFocused;
+            this.allowedSurface = allowedSurface;
             this.searchBarBottomFrac = searchBarBottomFrac;
             this.navTopFrac = navTopFrac;
         }
@@ -252,6 +262,50 @@ final class ShortFormDetector {
             "searchfragment", "explorefragment", "discoverfragment",
             "searchactivity", "exploreactivity",
     };
+    // Positive Explore-tab evidence. The Search bottom-nav tab
+    // stays SELECTED while a profile/post opened from search is
+    // on screen, so selected-tab alone must never mean Explore:
+    // that is exactly how profiles got covered. Explore needs
+    // its own grid/container, or a top search bar + selected
+    // tab + grid cells, and no allowed-surface veto below.
+    private static final String[] EXPLORE_ID = {
+            "explore_grid", "explore_container", "explore_fragment",
+            "explore_header", "discover_grid", "discover_container",
+            "discover_fragment", "search_explore", "explore_recycler",
+            "explore_list",
+    };
+    private static final String[] EXPLORE_CLASS = {
+            "explorefragment", "discoverfragment",
+            "exploreactivity", "discoveractivity",
+    };
+    // Allowed surfaces that veto the Search cover outright, even
+    // with stale search/explore markers or a selected Search tab
+    // still in the tree: profile, post detail, feed, DMs, create.
+    // Opening a Reel from any of them still flags via the viewer
+    // / preview rules, which run before this veto.
+    private static final String[] ALLOWED_SURFACE_ID = {
+            "direct_inbox", "direct_thread", "direct_container",
+            "inbox_container", "thread_container",
+            "creation_container", "camera_container",
+            "gallery_container", "media_creation",
+            "post_detail", "media_detail", "comment_composer",
+            "comments_container", "comment_container",
+            "feed_timeline", "feed_container", "feed_fragment",
+            "home_feed",
+    };
+    private static final String[] ALLOWED_SURFACE_CLASS = {
+            "directinbox", "directthread", "creationfragment",
+            "camerafragment", "galleryfragment", "feedfragment",
+            "commentsfragment", "mediadetail",
+    };
+    // Ancestors that make a viewer marker a stale/entry fragment
+    // (inside the Explore grid, a grid, tray or shelf), not the
+    // opened viewer. Profile/feed ancestors are NOT here: a Reel
+    // opened from a profile must still flag.
+    private static final String[] STALE_VIEWER_ANCESTOR = {
+            "explore", "search_results", "grid", "thumbnail",
+            "tray", "shelf",
+    };
     // Bottom-nav tabs: present while browsing the feed, absent
     // under a preview card. Used only to tell a feed post from
     // a preview card with the same action icons.
@@ -278,7 +332,14 @@ final class ShortFormDetector {
              "follow_button", "following_button", "edit_profile",
              "profile_stats", "profile_highlights", "user_profile",
              "profile_container", "profile_fragment",
-             "profile_action_bar", "profile_top_bar"},
+             "profile_action_bar", "profile_top_bar",
+             "profile_name", "profile_title", "profile_info",
+             "profile_detail", "profile_content",
+             "profile_recycler", "profile_list", "profile_page",
+             "profile_screen", "user_detail", "account_detail",
+             "followers_count", "following_count", "posts_count",
+             "media_count", "highlight_tray", "story_highlights",
+             "bio_text", "username_text", "header_avatar"},
             {"channel_header", "channel_tab", "channel_name",
              "channel_avatar", "channel_grid", "channel_container",
              "channel_fragment", "channel_banner", "channel_about",
@@ -347,20 +408,28 @@ final class ShortFormDetector {
         final boolean excluded;
         final boolean preview; // inside a preview/peek container
         final boolean browse;  // inside a feed/grid/profile ancestor
+        final boolean staleViewer; // inside grid/explore/tray ancestor
         final boolean ancestorVisible;
         Frame(Node node, int depth, boolean excluded,
               boolean preview, boolean browse) {
-            this(node, depth, excluded, preview, browse, true);
+            this(node, depth, excluded, preview, browse, true, false);
         }
         Frame(Node node, int depth, boolean excluded,
               boolean preview, boolean browse,
               boolean ancestorVisible) {
+            this(node, depth, excluded, preview, browse,
+                    ancestorVisible, false);
+        }
+        Frame(Node node, int depth, boolean excluded,
+              boolean preview, boolean browse,
+              boolean ancestorVisible, boolean staleViewer) {
             this.node = node;
             this.depth = depth;
             this.excluded = excluded;
             this.preview = preview;
             this.browse = browse;
             this.ancestorVisible = ancestorVisible;
+            this.staleViewer = staleViewer;
         }
     }
 
@@ -405,6 +474,11 @@ final class ShortFormDetector {
         boolean searchResults = false;
         boolean searchFocused = false;
         boolean searchTabSelected = false;
+        boolean exploreEvidence = false;
+        boolean searchBarEvidence = false;
+        boolean gridCellEvidence = false;
+        boolean allowedSurface = false;
+        boolean viewerStrongReal = false;
         float searchBarBottomFrac = -1;
         float navTopFrac = -1;
         boolean navContainer = false;
@@ -440,6 +514,8 @@ final class ShortFormDetector {
                     || containsAny(id, EXCLUDED_CONTAINER);
             boolean browseAncestor = f.browse
                     || containsAny(id, BROWSE_ANCESTOR);
+            boolean staleViewerAncestor = f.staleViewer
+                    || containsAny(id, STALE_VIEWER_ANCESTOR);
             // A preview CONTAINER holds the preview; a leaf
             // thumbnail whose ID merely contains "preview"
             // (grid image_preview cells) is an entry point.
@@ -492,14 +568,51 @@ final class ShortFormDetector {
                 if (containsAny(id, BROWSE_ID[app])) {
                     browseSurface = true;
                 }
+                if (app == Prefs.APP_INSTAGRAM) {
+                    if (profileSurface
+                            || desc.equals("follow")
+                            || desc.equals("following")
+                            || desc.equals("followers")
+                            || desc.equals("edit profile")
+                            || desc.equals("share profile")
+                            || containsAny(id, ALLOWED_SURFACE_ID)
+                            || containsAny(cls,
+                                    ALLOWED_SURFACE_CLASS)) {
+                        allowedSurface = true;
+                    }
+                    if (containsAny(id, EXPLORE_ID)
+                            || containsAny(cls, EXPLORE_CLASS)) {
+                        exploreEvidence = true;
+                    }
+                    if (id.contains("image_preview")
+                            || id.contains("grid_card")
+                            || id.contains("grid_item")
+                            || id.contains("grid_cell")
+                            || id.contains("media_grid")) {
+                        gridCellEvidence = true;
+                    }
+                }
                 if (app == Prefs.APP_INSTAGRAM
                         && (containsAny(id, SEARCH_SURFACE_ID)
                                 || containsAny(cls,
                                         SEARCH_SURFACE_CLASS)
                                 || (cls.contains("edittext")
                                         && desc.contains("search")))) {
-                    searchSurface = true;
+                    // Raw marker only. The real Search/Explore
+                    // surface is decided after the walk: a profile
+                    // opened from search keeps the Search tab
+                    // selected and may keep stale search markers,
+                    // and must never be covered.
                     browseSurface = true;
+                    if (id.contains("search_bar")
+                            || id.contains("search_edit")
+                            || id.contains("search_input")
+                            || id.contains("action_bar_search")
+                            || id.contains("search_header")
+                            || (cls.contains("edittext")
+                                    && desc.contains("search"))) {
+                        searchBarEvidence = true;
+                    }
                 }
                 if (app == Prefs.APP_INSTAGRAM) {
                     if (id.contains("search_results")
@@ -526,8 +639,10 @@ final class ShortFormDetector {
                                 f.node.topFrac + f.node.hFrac);
                     }
                     if (id.equals("search_tab") && f.node.selected) {
+                        // Selected alone proves nothing: it stays
+                        // selected under profiles/posts opened
+                        // from search.
                         searchTabSelected = true;
-                        searchSurface = true;
                         browseSurface = true;
                     }
                     if ((containsAny(id, NAV_CONTAINER_ID)
@@ -662,6 +777,15 @@ final class ShortFormDetector {
                                     || containsAny(cls,
                                             STRONG_CLASS[app]))) {
                         viewerStrong = true;
+                        // A viewer marker nested in the Explore
+                        // grid / a grid / tray is a stale fragment
+                        // or entry point. Anywhere else (incl.
+                        // opened from a profile) it is the viewer.
+                        if (!staleViewerAncestor
+                                && !containsAny(id,
+                                        STALE_VIEWER_ANCESTOR)) {
+                            viewerStrongReal = true;
+                        }
                     }
                     if (f.node.selected
                             && isSelectedShortFormTab(app, id, desc)) {
@@ -682,9 +806,28 @@ final class ShortFormDetector {
                     stack.push(new Frame(f.node.children.get(i),
                             f.depth + 1, excluded, previewHere,
                             browseAncestor,
-                            f.ancestorVisible && f.node.visible));
+                            f.ancestorVisible && f.node.visible,
+                            staleViewerAncestor));
                 }
             }
+        }
+        // Decide the real Search/Explore surface now that every
+        // marker is known. Allowed surfaces (profile/post/feed/
+        // DM/create/story) veto it outright; Explore needs its
+        // own evidence, never just a selected Search tab.
+        if (storyViewer) allowedSurface = true;
+        if (app == Prefs.APP_INSTAGRAM) {
+            boolean exploreTab = !allowedSurface
+                    && (exploreEvidence
+                            || (searchBarEvidence
+                                    && searchTabSelected
+                                    && gridCellEvidence)
+                            || (searchBarEvidence
+                                    && searchResults)
+                            || (searchBarEvidence
+                                    && searchFocused));
+            searchSurface = exploreTab;
+            if (searchSurface) browseSurface = true;
         }
         // Watching a story is never blocked. The story viewer
         // surface (reel_viewer_*/story_viewer) wins over every
@@ -693,14 +836,14 @@ final class ShortFormDetector {
         if (storyViewer) {
             return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac);
+                    searchBarBottomFrac, navTopFrac, allowedSurface);
         }
         if (app == Prefs.APP_INSTAGRAM) {
             // Preview surface present as its own small window with
             // media playing in it.
             if (smallWindow && winVideo && winAudio) return result(1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac);
+                    searchBarBottomFrac, navTopFrac, allowedSurface);
             // Preview surface present as a container subtree in a
             // full-screen window, holding clips media or playing
             // media. Photo previews (no playing media, no clips)
@@ -708,7 +851,7 @@ final class ShortFormDetector {
             if (previewClipsId || (previewClips && previewVideo)
                     || (previewVideo && previewAudio)) {
                 return result(1, searchSurface, searchResults,
-                        searchFocused, searchBarBottomFrac, navTopFrac);
+                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
             }
             // Preview action-menu variant: Like/Comment/Repost/
             // Share/Report list over a playing surface. Report
@@ -720,7 +863,7 @@ final class ShortFormDetector {
                     && menuActions.contains("report")
                     && menuActions.contains("repost")) {
                 return result(1, searchSurface, searchResults,
-                        searchFocused, searchBarBottomFrac, navTopFrac);
+                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
             }
             // Preview action-bar variant: inset playing card +
             // Like/Comment/Share/Repost bar + audio, with no
@@ -730,25 +873,30 @@ final class ShortFormDetector {
             if (cardVideo && menuActions.size() >= 3
                     && audioAny && !bottomNav) {
                 return result(1, searchSurface, searchResults,
-                        searchFocused, searchBarBottomFrac, navTopFrac);
+                        searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
             }
         }
-        // Search/Explore never blocks. Stale viewer fragments,
-        // clips grid markers and a selected Reels tab during the
-        // tab transition are all suppressed there; a preview
-        // over search already flagged above, and a Reel opened
-        // from search replaces the search surface, so the viewer
-        // rule below still catches it.
+        // The actual opened viewer/player flags anywhere,
+        // including from a profile or Search. Only viewer
+        // markers nested in a grid/explore/tray ancestor are
+        // stale fragments; those never reach viewerStrongReal.
+        if (viewerStrongReal) return result(1, searchSurface,
+                searchResults, searchFocused, searchBarBottomFrac,
+                navTopFrac, allowedSurface);
+        // Search/Explore grid itself never gets the Reels popup
+        // (it gets the Search cover in non-scrolling sessions);
+        // stale fragments and grid markers are suppressed there.
         if (searchSurface) {
             return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac);
+                    searchBarBottomFrac, navTopFrac, allowedSurface);
         }
-        // The actual full-screen viewer/player flags anywhere,
-        // including opened from a profile/channel grid.
-        if (viewerStrong) return result(1, searchSurface,
-                searchResults, searchFocused, searchBarBottomFrac,
-                navTopFrac);
+        if (viewerStrong && !profileSurface && !browseSurface
+                && !allowedSurface) {
+            return result(1, searchSurface, searchResults,
+                    searchFocused, searchBarBottomFrac, navTopFrac,
+                    allowedSurface);
+        }
         // Browsing a profile/channel/feed/search surface never
         // flags on medium evidence or a selected tab: on a
         // profile the selected Reels tab is the profile's own
@@ -757,17 +905,17 @@ final class ShortFormDetector {
         if (profileSurface || browseSurface || storySurface) {
             return result(visibleVisited >= MIN_CONCLUSIVE_NODES ? 0 : -1,
                     searchSurface, searchResults, searchFocused,
-                    searchBarBottomFrac, navTopFrac);
+                    searchBarBottomFrac, navTopFrac, allowedSurface);
         }
         if (tabSelected) return result(1, searchSurface,
                 searchResults, searchFocused, searchBarBottomFrac,
-                navTopFrac);
+                navTopFrac, allowedSurface);
         if (mediumIds.size() >= 3) return result(1, searchSurface,
                 searchResults, searchFocused, searchBarBottomFrac,
-                navTopFrac);
+                navTopFrac, allowedSurface);
         if (visibleVisited >= MIN_CONCLUSIVE_NODES) {
             return result(0, searchSurface, searchResults,
-                    searchFocused, searchBarBottomFrac, navTopFrac);
+                    searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
         }
         // A completely scanned small window with a few visible
         // nodes and no playing media is conclusively not a
@@ -775,24 +923,27 @@ final class ShortFormDetector {
         if (smallWindow && visited < MAX_NODES
                 && visibleVisited >= 3) {
             return result(0, searchSurface, searchResults,
-                    searchFocused, searchBarBottomFrac, navTopFrac);
+                    searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
         }
         return result(-1, searchSurface, searchResults,
-                searchFocused, searchBarBottomFrac, navTopFrac);
+                searchFocused, searchBarBottomFrac, navTopFrac, allowedSurface);
     }
 
     private static Result result(int verdict, boolean searchSurface,
                                  boolean searchResults,
                                  boolean searchFocused,
                                  float searchBarBottomFrac,
-                                 float navTopFrac) {
+                                 float navTopFrac,
+                                 boolean allowedSurface) {
         // Cover only the Explore grid: typing in the search bar
-        // and browsing search results stay fully usable, and a
-        // short-form verdict always wins over the cover.
+        // and browsing search results stay fully usable, allowed
+        // surfaces are never covered, and a short-form verdict
+        // always wins over the cover.
         boolean grid = verdict == 0 && searchSurface
+                && !allowedSurface
                 && !searchResults && !searchFocused;
         return new Result(verdict, grid, searchSurface,
-                searchResults, searchFocused,
+                searchResults, searchFocused, allowedSurface,
                 searchBarBottomFrac, navTopFrac);
     }
 }

@@ -33,9 +33,11 @@ open either app, one question: **"What are you here for?"**
   Daily counters reset at local midnight and survive restarts.
 - There is **no in-app disable/pause switch**, by design.
 - In non-scrolling Instagram sessions, the Search/Explore
-  grid is covered below the search bar: searching for people
-  and profiles stays usable, grid Reels cannot be opened or
-  previewed. Choosing Just scrolling removes the cover for
+  tab is covered: searching for people and profiles stays
+  usable, grid Reels cannot be opened or previewed. The cover
+  appears only on that tab — profiles (including profiles
+  opened from search), posts, feed, stories, messages and
+  create are never covered. Choosing Just scrolling removes the cover for
   that session; when scrolling time ends, the usual
   45-minute whole-app block still applies.
 - **Tracker:** foreground time in both apps is counted by
