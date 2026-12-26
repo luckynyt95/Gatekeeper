@@ -1524,7 +1524,10 @@ public class GateService extends AccessibilityService {
                     appForeground[wasApp] = false;
                     prefs.pauseSession(wasApp, now);
                 }
-            } else if (tickCount % 4 == 0) {
+            } else if (tickCount % 2 == 0) {
+                // 500ms: bars showing/hiding (immersive video),
+                // rotation and nav-mode switches re-tile the
+                // popup+scrims promptly, both apps.
                 refreshOverlayParamsIfChanged();
             }
         }
@@ -1979,11 +1982,25 @@ public class GateService extends AccessibilityService {
                 // (home/back gesture areas, larger than the bars)
                 // shrank the popup inside the bar edges, leaving
                 // uncovered gaps next to the bars.
+                // VISIBLE bar insets, for BOTH apps (this is
+                // the single shared popup path: gate, Reels/
+                // Shorts block, Search cover, app block).
+                // Ignoring-visibility insets left uncovered
+                // strips when an app hid the bars (YouTube
+                // Shorts immersive): popup stopped at where
+                // the nav bar would be and content showed
+                // through the scrim. Visible insets mean:
+                // bars shown -> popup fills exactly between
+                // them, keys visible over the scrims; bars
+                // hidden -> popup fills to the physical edge,
+                // no content strip anywhere. Button, gesture,
+                // landscape side-nav and cutout geometries all
+                // come from these same reported insets.
                 android.graphics.Insets statusInsets = metrics
-                        .getWindowInsets().getInsetsIgnoringVisibility(
+                        .getWindowInsets().getInsets(
                                 WindowInsets.Type.statusBars());
                 android.graphics.Insets navInsets = metrics
-                        .getWindowInsets().getInsetsIgnoringVisibility(
+                        .getWindowInsets().getInsets(
                                 WindowInsets.Type.navigationBars());
                 int[] barInsets = OverlaySafety.barOnlyInsets(
                         new int[]{statusInsets.left, statusInsets.top,
