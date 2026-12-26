@@ -6,6 +6,8 @@ open either app, one question: **"What are you here for?"**
 
 ![Gatekeeper logo](logo/gatekeeper-logo-1024.png)
 
+Current version: **1.9**.
+
 ## The rules (all of them)
 
 - Every opening asks: Message/Story / Post / create (YouTube: specific / learn)

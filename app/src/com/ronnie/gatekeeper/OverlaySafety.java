@@ -176,7 +176,7 @@ final class OverlaySafety {
      * the home/back gesture areas are taller/wider than the
      * bars themselves, so unioning them shrank the popup
      * inside the bar edges and left uncovered gaps of the
-     * guarded app showing between popup and bars (v1.24).
+     * guarded app showing between popup and bars.
      * The nav bar strip itself (covered by the non-touchable
      * scrim) is where swipe-up starts, so gestures still pass.
      * @param status {l,t,r,b} status-bar insets

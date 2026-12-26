@@ -2,7 +2,7 @@
 
 Audited 18 Dec 2026. Nothing submitted, no account created, nothing paid.
 Package: `com.ronnie.gatekeeper` (permanent once published — cannot change).
-Current release: v1.9, versionCode 34, minSdk 26 (Android 8+), no internet permission; keep-alive permissions only.
+Current release: v1.9, versionCode 51, minSdk 26 (Android 8+), no internet permission; battery-exemption, notification and display-over-other-apps permissions, no permanent notification.
 
 ## Ready ✅
 
@@ -18,7 +18,7 @@ Current release: v1.9, versionCode 34, minSdk 26 (Android 8+), no internet permi
   `isAccessibilityTool` is NOT claimed (correct — not a disability tool).
   In-app prominent disclosure exists: setup wizard "Why Accessibility?" screen
   before sending user to Settings; privacy page repeats it.
-- **Data safety answers:** no data collected, none shared, no internet permission (keep-alive permissions only),
+- **Data safety answers:** no data collected, none shared, no internet permission (battery-exemption + notification permissions),
   no SDKs, no network, `allowBackup=false`, delete by uninstalling.
 - **Reviewer notes:** paste-ready in `play-console-texts.md` (enable
   Accessibility, open Instagram, gate appears, Message/Story blocks Reels,
@@ -78,7 +78,7 @@ Current release: v1.9, versionCode 34, minSdk 26 (Android 8+), no internet permi
 10. 14 days with 12+ testers opted in; collect feedback, fix issues, note
     changes (production-access form asks engagement + what changed).
 11. Apply for production access; Google review.
-12. Production rollout (staged % optional). Update README: Play link +
+12. Production rollout (staged %). Update README: Play link +
     signature-switch warning. Keep versionCode increasing across
     GitHub/F-Droid/Play forever.
 

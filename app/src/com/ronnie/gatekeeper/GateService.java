@@ -90,7 +90,7 @@ public class GateService extends AccessibilityService {
     private Prefs prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    // Unlock recovery (v1.9): some phones freeze/kill this service
+    // Unlock recovery: some phones freeze/kill this service
     // on screen lock and never send a fresh app-open event after
     // unlock. On screen-on / user-present, re-check the real
     // foreground app for BOTH guarded apps and resume state.
@@ -1786,7 +1786,7 @@ public class GateService extends AccessibilityService {
                 // Bar insets ONLY. Unioning mandatorySystemGestures
                 // (home/back gesture areas, larger than the bars)
                 // shrank the popup inside the bar edges, leaving
-                // uncovered gaps next to the bars (v1.24 bug).
+                // uncovered gaps next to the bars.
                 android.graphics.Insets statusInsets = metrics
                         .getWindowInsets().getInsetsIgnoringVisibility(
                                 WindowInsets.Type.statusBars());
@@ -1855,7 +1855,7 @@ public class GateService extends AccessibilityService {
         // Main window ends EXACTLY at the real system bar edges.
         // Overlay windows draw ABOVE the status/nav bars, so a
         // full-display opaque cover hides the nav keys and eats
-        // the swipe-up gesture (v1.21/1.22 bug). Bar strips get
+        // the swipe-up gesture. Bar strips get
         // separate non-touchable translucent scrims instead:
         // keys show through, taps/swipes pass to the system,
         // and no grid strip peeks out.
@@ -1880,7 +1880,7 @@ public class GateService extends AccessibilityService {
         // stay native. No FLAG_FORCE_NOT_FULLSCREEN either: it can
         // make WindowManager inset the frame below the status bar
         // a second time on top of the exact y/height above,
-        // leaving a gap (v1.24). setFitInsetsTypes(0) stops WM
+        // leaving a gap. setFitInsetsTypes(0) stops WM
         // shrinking the window a second time; bounds above are
         // already exact.
         p.systemUiVisibility = 0;

@@ -1360,14 +1360,14 @@ public class TestMain {
             eq("v4.1 IG ambiguous clips chrome not flagged",
                     ShortFormDetector.scan(IG, chrome), 0);
 
-            // ---- v1.10 long-press preview/peek window.
+            // ---- Long-press preview/peek window.
             // Search/Explore grid itself: reel thumbnails only.
             ShortFormDetector.Node searchGrid = pad(node("", "FrameLayout", "",
                     node("com.instagram.android:id/search_results", "", "",
                             node("com.instagram.android:id/clips_preview_thumbnail", "", ""),
                             node("com.instagram.android:id/clips_thumbnail", "", ""),
                             node("com.instagram.android:id/media_thumbnail", "", ""))));
-            eq("v1.10 IG search grid thumbnails not flagged",
+            eq("IG search grid thumbnails not flagged",
                     ShortFormDetector.scan(IG, searchGrid), 0);
             // Long-press Reel in Search: small preview window
             // with the Reel playing inside = watching Reels.
@@ -1377,18 +1377,18 @@ public class TestMain {
                     node("com.instagram.android:id/preview_container", "", "",
                             node("com.instagram.android:id/clips_video_container", "", ""),
                             node("com.instagram.android:id/clips_action_bar", "", ""))));
-            eq("v1.10 IG long-press Reel preview flagged",
+            eq("IG long-press Reel preview flagged",
                     ShortFormDetector.scan(IG, reelPreview), 1);
             // Preview container variant: peek + clips media only.
             ShortFormDetector.Node peekReel = pad(node("", "FrameLayout", "",
                     node("com.instagram.android:id/peek_container", "", "",
                             node("com.instagram.android:id/clips_media", "", ""))));
-            eq("v1.10 IG peek Reel preview flagged",
+            eq("IG peek Reel preview flagged",
                     ShortFormDetector.scan(IG, peekReel), 1);
             // Specific preview-player ID alone flags.
             ShortFormDetector.Node clipsPreview = pad(node("", "FrameLayout", "",
                     node("com.instagram.android:id/clips_preview_container", "", "")));
-            eq("v1.10 IG clips_preview_container flagged",
+            eq("IG clips_preview_container flagged",
                     ShortFormDetector.scan(IG, clipsPreview), 1);
             // Long-press PHOTO/POST preview: no clips markers,
             // must stay allowed.
@@ -1398,7 +1398,7 @@ public class TestMain {
                             node("com.instagram.android:id/like_button", "", ""),
                             node("com.instagram.android:id/comment_button", "", ""),
                             node("com.instagram.android:id/share_button", "", ""))));
-            eq("v1.10 IG long-press post preview NOT flagged",
+            eq("IG long-press post preview NOT flagged",
                     ShortFormDetector.scan(IG, postPreview), 0);
             // Long-press video POST preview (non-Reel video):
             // media/video markers only, no clips/reels = allowed.
@@ -1406,14 +1406,14 @@ public class TestMain {
                     node("com.instagram.android:id/peek_container", "", "",
                             node("com.instagram.android:id/media_video_container", "", ""),
                             node("com.instagram.android:id/video_controls", "", ""))));
-            eq("v1.10 IG long-press video post preview NOT flagged",
+            eq("IG long-press video post preview NOT flagged",
                     ShortFormDetector.scan(IG, videoPostPreview), 0);
             // Story preview inside preview container: never flags.
             ShortFormDetector.Node storyPreview = pad(node("", "FrameLayout", "",
                     node("com.instagram.android:id/preview_container", "", "",
                             node("com.instagram.android:id/reel_viewer_media", "", ""),
                             node("com.instagram.android:id/reel_viewer_progress", "", ""))));
-            eq("v1.10 IG story preview NOT flagged",
+            eq("IG story preview NOT flagged",
                     ShortFormDetector.scan(IG, storyPreview), 0);
             // Reel preview opened from a profile grid: watching,
             // so it flags even though profile browsing does not.
@@ -1421,7 +1421,7 @@ public class TestMain {
                     node("com.instagram.android:id/profile_header", "", ""),
                     node("com.instagram.android:id/preview_container", "", "",
                             node("com.instagram.android:id/clips_media", "", ""))));
-            eq("v1.10 IG profile Reel preview flagged",
+            eq("IG profile Reel preview flagged",
                     ShortFormDetector.scan(IG, profilePreview), 1);
             // Reel preview opened from DMs: flags; DM list with
             // reel thumbnails does not.
@@ -1429,13 +1429,13 @@ public class TestMain {
                     node("com.instagram.android:id/direct_inbox", "", ""),
                     node("com.instagram.android:id/preview_container", "", "",
                             node("com.instagram.android:id/clips_media", "", ""))));
-            eq("v1.10 IG DM Reel preview flagged",
+            eq("IG DM Reel preview flagged",
                     ShortFormDetector.scan(IG, dmPreview), 1);
             ShortFormDetector.Node dmList = pad(node("", "FrameLayout", "",
                     node("com.instagram.android:id/direct_inbox", "", "",
                             node("com.instagram.android:id/clips_thumbnail", "", ""),
                             node("com.instagram.android:id/clips_preview_thumbnail", "", ""))));
-            eq("v1.10 IG DM list thumbnails NOT flagged",
+            eq("IG DM list thumbnails NOT flagged",
                     ShortFormDetector.scan(IG, dmList), 0);
 
             // Long-press preview as it actually appears: small
@@ -1569,7 +1569,7 @@ public class TestMain {
             eq("IG feed post like/share+audio NOT flagged",
                     ShortFormDetector.scan(IG, feedPost), 0);
 
-            // ---- v1.15 state-based preview: feed never flags.
+            // ---- State-based preview: feed never flags.
             // Scrolling the feed: several posts pooled in one
             // full-screen tree — like/share/view profile/repost,
             // mute, original audio, video surfaces, a context
@@ -1610,17 +1610,17 @@ public class TestMain {
                                                     "android.view.SurfaceView", ""),
                                             node("com.instagram.android:id/mute_button",
                                                     "", "mute"))))));
-            eq("v1.15 IG feed scrolling pooled signals NOT flagged",
+            eq("IG feed scrolling pooled signals NOT flagged",
                     ShortFormDetector.scan(IG, feedScroll), 0);
-            eq("v1.15 IG feed scrolling repeat scan NOT flagged",
+            eq("IG feed scrolling repeat scan NOT flagged",
                     ShortFormDetector.scan(IG, feedScroll), 0);
             // Screenshot preview state pooled into a full-screen
             // tree (no separate small window) does not flag.
-            eq("v1.15 IG screenshot signals full-screen NOT flagged",
+            eq("IG screenshot signals full-screen NOT flagged",
                     ShortFormDetector.scan(IG, shotState), 0);
             // Preview consistency: the same small-window state
             // flags on every scan, no timing involved.
-            eq("v1.15 IG preview small window flags again",
+            eq("IG preview small window flags again",
                     ShortFormDetector.scan(IG, shotState, true), 1);
             // Share sheet / menu-only small window: no playing
             // media, never flags.
@@ -1632,7 +1632,7 @@ public class TestMain {
                             node("", "", "share"),
                             node("", "", "view profile"),
                             node("", "", "repost"))));
-            eq("v1.15 IG menu-only small window NOT flagged",
+            eq("IG menu-only small window NOT flagged",
                     ShortFormDetector.scan(IG, shareSheet, true), 0);
             // Story viewing is never blocked: story viewer with
             // playing media, menu and clips chrome, both window
@@ -1653,9 +1653,9 @@ public class TestMain {
                             "", "",
                             node("", "", "like"),
                             node("", "", "share"))));
-            eq("v1.15 IG story viewing NOT flagged",
+            eq("IG story viewing NOT flagged",
                     ShortFormDetector.scan(IG, storyViewing), 0);
-            eq("v1.15 IG story viewing small window NOT flagged",
+            eq("IG story viewing small window NOT flagged",
                     ShortFormDetector.scan(IG, storyViewing, true), 0);
             // Actual Reels viewer opened: still flags.
             ShortFormDetector.Node viewerOpened = pad(node("",
@@ -1664,10 +1664,10 @@ public class TestMain {
                             "", "",
                             node("com.instagram.android:id/video_surface",
                                     "android.view.SurfaceView", ""))));
-            eq("v1.15 IG Reels viewer opened flagged",
+            eq("IG Reels viewer opened flagged",
                     ShortFormDetector.scan(IG, viewerOpened), 1);
 
-            // ---- v1.16 preview card + search surface.
+            // ---- Preview card + search surface.
             // Screenshot state: inset card (92% wide, 55% tall,
             // offset from top) playing, original audio + mute,
             // Like/Comment/Repost/Share/Report menu, inside a
@@ -1690,9 +1690,9 @@ public class TestMain {
                             node("", "", "repost"),
                             node("", "", "share"),
                             node("", "", "report"))));
-            eq("v1.16 IG preview card full-screen flagged",
+            eq("IG preview card full-screen flagged",
                     ShortFormDetector.scan(IG, previewCardFs), 1);
-            eq("v1.16 IG preview card flags every scan",
+            eq("IG preview card flags every scan",
                     ShortFormDetector.scan(IG, previewCardFs), 1);
             // Same menu over a PHOTO card: no playing surface.
             ShortFormDetector.Node photoCardFs = pad(node("",
@@ -1705,7 +1705,7 @@ public class TestMain {
                             node("", "", "repost"),
                             node("", "", "share"),
                             node("", "", "report"))));
-            eq("v1.16 IG photo preview card NOT flagged",
+            eq("IG photo preview card NOT flagged",
                     ShortFormDetector.scan(IG, photoCardFs), 0);
             // Feed video is full-bleed width: same menu icons
             // and audio never flag.
@@ -1723,7 +1723,7 @@ public class TestMain {
                     node("", "", "comment"),
                     node("", "", "repost"),
                     node("", "", "share")));
-            eq("v1.16 IG feed full-bleed video NOT flagged",
+            eq("IG feed full-bleed video NOT flagged",
                     ShortFormDetector.scan(IG, feedFullBleed), 0);
             // Search tab: search bar + explore grid full of
             // clips_* thumbnails + stale selected Reels tab.
@@ -1747,7 +1747,7 @@ public class TestMain {
                     new ShortFormDetector.Node(
                             "com.instagram.android:id/clips_tab",
                             "", "reels", true, true)));
-            eq("v1.16 IG search tab NOT flagged",
+            eq("IG search tab NOT flagged",
                     ShortFormDetector.scan(IG, searchTab), 0);
             // Preview card over search still flags.
             ShortFormDetector.Node cardSurf2 = node(
@@ -1765,10 +1765,10 @@ public class TestMain {
                     node("", "", "repost"),
                     node("", "", "share"),
                     node("", "", "report")));
-            eq("v1.16 IG preview card over search flagged",
+            eq("IG preview card over search flagged",
                     ShortFormDetector.scan(IG, previewOverSearch), 1);
 
-            // ---- v1.17 preview variants + Search never blocks.
+            // ---- Preview variants + Search never blocks.
             // Attached variant: full-width card, header, audio +
             // mute, Like/Comment/Share/Repost action bar, no
             // side menu, no bottom nav. Flags every scan.
@@ -1789,9 +1789,9 @@ public class TestMain {
                             node("", "", "comment"),
                             node("", "", "share"),
                             node("", "", "repost"))));
-            eq("v1.17 IG action-bar preview card flagged",
+            eq("IG action-bar preview card flagged",
                     ShortFormDetector.scan(IG, barPreview), 1);
-            eq("v1.17 IG action-bar preview flags again",
+            eq("IG action-bar preview flags again",
                     ShortFormDetector.scan(IG, barPreview), 1);
             // Same card as a PHOTO: no playing surface, allowed.
             ShortFormDetector.Node barPhoto = pad(node("",
@@ -1803,7 +1803,7 @@ public class TestMain {
                             node("", "", "comment"),
                             node("", "", "share"),
                             node("", "", "repost"))));
-            eq("v1.17 IG action-bar photo card NOT flagged",
+            eq("IG action-bar photo card NOT flagged",
                     ShortFormDetector.scan(IG, barPhoto), 0);
             // Feed post with the same icons/audio/geometry but
             // bottom nav present: feed stays allowed.
@@ -1828,7 +1828,7 @@ public class TestMain {
                             node("", "", "search"),
                             node("", "", "reels"),
                             node("", "", "profile"))));
-            eq("v1.17 IG feed post with bottom nav NOT flagged",
+            eq("IG feed post with bottom nav NOT flagged",
                     ShortFormDetector.scan(IG, feedWithNav), 0);
             // Search surface with stale viewer fragment + selected
             // Reels tab + clips grid: Search never blocks.
@@ -1853,7 +1853,7 @@ public class TestMain {
                             node("", "", "search"),
                             node("", "", "reels"),
                             node("", "", "profile"))));
-            eq("v1.17 IG search with stale viewer NOT flagged",
+            eq("IG search with stale viewer NOT flagged",
                     ShortFormDetector.scan(IG, searchStale), 0);
             // Bottom-nav Search icon alone (visible on the Reels
             // viewer too) must not suppress the viewer.
@@ -1867,7 +1867,7 @@ public class TestMain {
                             node("", "", "search"),
                             node("", "", "reels"),
                             node("", "", "profile"))));
-            eq("v1.17 IG viewer with nav search icon flagged",
+            eq("IG viewer with nav search icon flagged",
                     ShortFormDetector.scan(IG, viewerWithNav), 1);
             // Diagnostic-shaped Search grid: image_preview cells
             // described "reel by" are thumbnails, not a preview.
@@ -1890,11 +1890,11 @@ public class TestMain {
                             "", "search and explore", true, true),
                     node("", "", "home"), node("", "", "reels"),
                     node("", "", "profile")));
-            eq("v1.18 IG diagnostic search grid NOT flagged",
+            eq("IG diagnostic search grid NOT flagged",
                     ShortFormDetector.scan(IG, diagSearch), 0);
-            eq("v1.18 IG diagnostic search grid stable",
+            eq("IG diagnostic search grid stable",
                     ShortFormDetector.scan(IG, diagSearch), 0);
-            // ---- v1.19 effective visibility + Compose preview.
+            // ---- effective visibility + Compose preview.
             // Diagnostic-proven: stale viewer components report
             // visible under a hidden ancestor while Search/feed
             // is the real surface. They must never flag.
@@ -1920,7 +1920,7 @@ public class TestMain {
                             "", "reels"),
                     node("com.instagram.android:id/profile_tab",
                             "", "profile")));
-            eq("v1.19 IG search stale hidden viewer NOT flagged",
+            eq("IG search stale hidden viewer NOT flagged",
                     ShortFormDetector.scan(IG, searchStaleHidden), 0);
             // Same stale fragment over the feed: allowed.
             ShortFormDetector.Node staleViewer2 = new ShortFormDetector.Node(
@@ -1939,7 +1939,7 @@ public class TestMain {
                             "", "search and explore"),
                     node("com.instagram.android:id/profile_tab",
                             "", "profile")));
-            eq("v1.19 IG feed stale hidden viewer NOT flagged",
+            eq("IG feed stale hidden viewer NOT flagged",
                     ShortFormDetector.scan(IG, feedStaleHidden), 0);
             // Compose preview: generic View surface, no IDs,
             // menu descriptions with "button" suffix, audio.
@@ -1959,9 +1959,9 @@ public class TestMain {
                     node("", "android.view.View", "repost button"),
                     node("", "android.view.View", "share button"),
                     node("", "android.view.View", "report button")));
-            eq("v1.19 IG compose preview over search flagged",
+            eq("IG compose preview over search flagged",
                     ShortFormDetector.scan(IG, composePreview), 1);
-            eq("v1.19 IG compose preview flags every scan",
+            eq("IG compose preview flags every scan",
                     ShortFormDetector.scan(IG, composePreview), 1);
             // Compose PHOTO preview: image surface, same menu,
             // no audio. Allowed.
@@ -1978,7 +1978,7 @@ public class TestMain {
                     node("", "android.view.View", "repost button"),
                     node("", "android.view.View", "share button"),
                     node("", "android.view.View", "report button")));
-            eq("v1.19 IG compose photo preview NOT flagged",
+            eq("IG compose photo preview NOT flagged",
                     ShortFormDetector.scan(IG, composePhoto), 0);
             // Feed post, generic surface + icons + audio, but
             // bottom-nav tab IDs present: allowed.
@@ -2002,9 +2002,9 @@ public class TestMain {
                             "", "reels"),
                     node("com.instagram.android:id/profile_tab",
                             "", "profile")));
-            eq("v1.19 IG feed generic surface with nav NOT flagged",
+            eq("IG feed generic surface with nav NOT flagged",
                     ShortFormDetector.scan(IG, feedGeneric), 0);
-            // v1.20 Search cover: Explore grid is covered below
+            // Search cover: Explore grid is covered below
             // the search bar; typing/results stay usable.
             ShortFormDetector.Node coverBar = node(
                     "com.instagram.android:id/action_bar_search_edit_text",
@@ -2026,101 +2026,101 @@ public class TestMain {
                     coverNav));
             ShortFormDetector.Result coverResult =
                     ShortFormDetector.scanResult(IG, coverGrid, false);
-            check("v1.20 explore grid covered",
+            check("explore grid covered",
                     coverResult.verdict == 0 && coverResult.searchGrid);
-            check("v1.20 cover below search bar",
+            check("cover below search bar",
                     Math.abs(coverResult.searchBarBottomFrac - 0.09f) < 0.001f);
-            check("v1.20 cover above bottom nav",
+            check("cover above bottom nav",
                     Math.abs(coverResult.navTopFrac - 0.93f) < 0.001f);
-            check("v1.21 search surface exposed",
+            check("search surface exposed",
                     coverResult.searchSurface && !coverResult.searchResults
                             && !coverResult.searchFocused);
             int[] full = OverlaySafety.fullScreenBounds(720, 1604);
-            check("v1.21 popup whole display incl nav area",
+            check("popup whole display incl nav area",
                     full[0] == 0 && full[1] == 0 && full[2] == 720
                             && full[3] == 1604);
             int[] searchFull = OverlaySafety.searchCoverBounds(
                     720, 1604, 0.09f, false);
-            check("v1.21 search popup full before continue",
+            check("search popup full before continue",
                     searchFull[1] == 0 && searchFull[3] == 1604);
             int[] searchOpen = OverlaySafety.searchCoverBounds(
                     720, 1604, 0.09f, true);
-            check("v1.21 continue reveals bar, grid to bottom edge",
+            check("continue reveals bar, grid to bottom edge",
                     searchOpen[1] == 144
                             && searchOpen[1] + searchOpen[3] == 1604);
-            eq("v1.21 overlay type with permission",
+            eq("overlay type with permission",
                     OverlaySafety.overlayWindowType(true), 2038);
-            eq("v1.21 overlay type fallback",
+            eq("overlay type fallback",
                     OverlaySafety.overlayWindowType(false), 2032);
-            eq("v1.21 urgent scan immediate",
+            eq("urgent scan immediate",
                     OverlaySafety.scanDelayMs(0, 50, 1_000), 0);
-            eq("v1.21 urgent scan bounded interval",
+            eq("urgent scan bounded interval",
                     OverlaySafety.scanDelayMs(0, 50, 20), 30);
-            eq("v1.21 content scan fast",
+            eq("content scan fast",
                     OverlaySafety.scanDelayMs(30, 80, 1_000), 30);
-            // v1.22: Continue drops popup; searching stays open,
+            // : Continue drops popup; searching stays open,
             // returning to unfocused grid re-covers.
-            check("v1.22 grid covered before continue",
+            check("grid covered before continue",
                     OverlaySafety.shouldCoverSearch(
                             true, false, false, false, 0));
-            check("v1.22 continue grace no re-cover",
+            check("continue grace no re-cover",
                     !OverlaySafety.shouldCoverSearch(
                             true, true, false, false, 100));
-            check("v1.22 focused search stays open",
+            check("focused search stays open",
                     !OverlaySafety.shouldCoverSearch(
                             true, true, true, false, 60_000));
-            check("v1.22 results stay open",
+            check("results stay open",
                     !OverlaySafety.shouldCoverSearch(
                             true, true, false, true, 60_000));
-            check("v1.22 back on grid re-covers",
+            check("back on grid re-covers",
                     OverlaySafety.shouldCoverSearch(true, true,
                             false, false,
                             OverlaySafety.SEARCH_CONTINUE_GRACE_MS));
-            check("v1.22 no grid no cover",
+            check("no grid no cover",
                     !OverlaySafety.shouldCoverSearch(
                             false, false, false, false, 0));
-            check("v1.23 entrance fade present but snappy",
+            check("entrance fade present but snappy",
                     OverlaySafety.OVERLAY_FADE_MS >= 150
                             && OverlaySafety.OVERLAY_FADE_MS <= 300);
-            // v1.23 nav fix: main window ends at bar edges, bar
+            // Nav fix: main window ends at bar edges, bar
             // strips get non-touchable scrims, keys show through.
             int[] main = OverlaySafety.computeBounds(
                     720, 1604, 0, 82, 0, 89);
-            check("v1.23 main window between bars",
+            check("main window between bars",
                     main[1] == 82 && main[1] + main[3] == 1604 - 89);
             java.util.List<int[]> strips =
                     OverlaySafety.barScrimStrips(720, 1604, 0, 82, 0, 89);
-            check("v1.23 two bar scrims", strips.size() == 2);
-            check("v1.23 status scrim strip",
+            check("two bar scrims", strips.size() == 2);
+            check("status scrim strip",
                     strips.get(0)[1] == 0 && strips.get(0)[3] == 82);
-            check("v1.23 nav scrim reaches bottom edge",
+            check("nav scrim reaches bottom edge",
                     strips.get(1)[1] + strips.get(1)[3] == 1604
                             && strips.get(1)[3] == 89);
-            check("v1.23 scrim translucent, keys visible",
+            check("scrim translucent, keys visible",
                     OverlaySafety.BAR_SCRIM_ALPHA > 100
                             && OverlaySafety.BAR_SCRIM_ALPHA < 220);
-            check("v1.23 no bars no scrims",
+            check("no bars no scrims",
                     OverlaySafety.barScrimStrips(720, 1604, 0, 0, 0, 0)
                             .isEmpty());
             java.util.List<int[]> land =
                     OverlaySafety.barScrimStrips(1604, 720, 0, 60, 89, 0);
-            check("v1.23 landscape side nav scrim",
+            check("landscape side nav scrim",
                     land.size() == 2
                             && land.get(1)[0] + land.get(1)[2] == 1604);
-            // v1.25 exact fill: bar-only insets. Mandatory
+            // Exact fill: bar-only insets. Mandatory
             // gesture areas (taller/wider than the bars) must
             // not shrink the popup inside the bar edges.
             int[] barIn = OverlaySafety.barOnlyInsets(
                     new int[]{0, 82, 0, 0}, new int[]{0, 0, 0, 89});
-            check("v1.25 bar insets status+nav exact",
+            check("bar insets status+nav exact",
                     barIn[0] == 0 && barIn[1] == 82
                             && barIn[2] == 0 && barIn[3] == 89);
             barIn = OverlaySafety.barOnlyInsets(
                     new int[]{0, 60, 0, 0}, new int[]{0, 0, 89, 0});
-            check("v1.25 landscape bar insets exact",
+            check("landscape bar insets exact",
                     barIn[1] == 60 && barIn[2] == 89
                             && barIn[0] == 0 && barIn[3] == 0);
-            check("v1.25 null/negative insets safe",
+            check("null/negative insets safe",
                     OverlaySafety.barOnlyInsets(null,
                             new int[]{-5, 0, 0, 40})[3] == 40
                             && OverlaySafety.barOnlyInsets(null, null)[1]
@@ -2156,10 +2156,10 @@ public class TestMain {
                         || m[0] + m[2] != g[0] - g[4]
                         || m[1] + m[3] != g[1] - g[5]) tiles = false;
             }
-            check("v1.25 popup+scrims tile display, no gaps",
+            check("popup+scrims tile display, no gaps",
                     tiles);
             coverBar.focused = true;
-            check("v1.20 typing uncovers search",
+            check("typing uncovers search",
                     !ShortFormDetector.scanResult(IG, coverGrid, false)
                             .searchGrid);
             coverBar.focused = false;
@@ -2167,11 +2167,11 @@ public class TestMain {
                     "FrameLayout", "", coverBar,
                     node("com.instagram.android:id/search_results",
                             "", ""), coverNav));
-            check("v1.20 search results usable",
+            check("search results usable",
                     !ShortFormDetector.scanResult(IG, results, false)
                             .searchGrid);
 
-            // v1.24: profile opened from search. Search tab stays
+            // Profile opened from search. Search tab stays
             // selected and stale search/explore markers may remain,
             // rectangular Reels thumbnails fill the grid below the
             // profile — none of that may pop the cover/block.
@@ -2217,7 +2217,7 @@ public class TestMain {
             ShortFormDetector.Result profRes =
                     ShortFormDetector.scanResult(IG,
                             profileFromSearch, false);
-            check("v1.24 profile from search no popup",
+            check("profile from search no popup",
                     profRes.verdict == 0 && !profRes.searchGrid
                             && !profRes.searchSurface
                             && profRes.allowedSurface);
@@ -2237,7 +2237,7 @@ public class TestMain {
                     new ShortFormDetector.Node(
                             "com.instagram.android:id/search_tab",
                             "", "search and explore", true, true)));
-            check("v1.24 profile thumbnails never trigger",
+            check("profile thumbnails never trigger",
                     !ShortFormDetector.scanResult(IG,
                             profileThumbsOnly, false).searchGrid
                             && ShortFormDetector.scan(IG,
@@ -2259,12 +2259,12 @@ public class TestMain {
                                 "com.instagram.android:id/search_tab",
                                 "", "search and explore",
                                 true, true)));
-                check("v1.24 " + allowedId + " never covered",
+                check("" + allowedId + " never covered",
                         !ShortFormDetector.scanResult(IG, allowed,
                                 false).searchGrid);
             }
             // Explore tab itself still covered.
-            check("v1.24 explore tab still covered",
+            check("explore tab still covered",
                     ShortFormDetector.scanResult(IG, coverGrid,
                             false).searchGrid);
             // Reel opened from the searched profile: viewer flags.
@@ -2277,7 +2277,7 @@ public class TestMain {
                     new ShortFormDetector.Node(
                             "com.instagram.android:id/search_tab",
                             "", "search and explore", true, true)));
-            eq("v1.24 reel opened from profile flagged",
+            eq("reel opened from profile flagged",
                     ShortFormDetector.scan(IG, reelFromProfile), 1);
             // Viewer marker nested inside a profile grid thumbnail
             // is a stale/entry fragment, never the viewer.
@@ -2289,7 +2289,7 @@ public class TestMain {
                             "", "",
                             node("com.instagram.android:id/clips_viewer_view_pager",
                                     "", ""))));
-            eq("v1.24 stale viewer in profile grid ignored",
+            eq("stale viewer in profile grid ignored",
                     ShortFormDetector.scan(IG, staleInGrid), 0);
             // Regression matrix: popup strictly Search tab +
             // opened Reels; every other surface stays clear.
@@ -2300,7 +2300,7 @@ public class TestMain {
                     new ShortFormDetector.Node(
                             "com.instagram.android:id/search_tab",
                             "", "search and explore", true, true)));
-            check("v1.24 story never covered/blocked",
+            check("story never covered/blocked",
                     ShortFormDetector.scan(IG, storyFromSearch) == 0
                             && !ShortFormDetector.scanResult(IG,
                                     storyFromSearch, false)
@@ -2313,10 +2313,10 @@ public class TestMain {
                             "", ""),
                     node("com.instagram.android:id/image_preview",
                             "android.widget.ImageView", "reel by")));
-            check("v1.24 DM search never covered",
+            check("DM search never covered",
                     !ShortFormDetector.scanResult(IG, dmSearch,
                             false).searchGrid);
-            check("v1.24 fade-out smooth but immediate",
+            check("fade-out smooth but immediate",
                     OverlaySafety.OVERLAY_FADE_OUT_MS >= 100
                             && OverlaySafety.OVERLAY_FADE_OUT_MS <= 220);
         }
@@ -2498,7 +2498,7 @@ public class TestMain {
             check("1.8 guidance generic real path",
                     Prefs.autostartGuidance("Google")
                             .contains("Unrestricted"));
-            check("1.9 guidance Xiaomi lock in Recents, no optional extras",
+            check("Guidance Xiaomi lock in Recents, no optional extras",
                     !Prefs.autostartGuidance("OPPO")
                             .contains("Sleep standby")
                             && !Prefs.autostartGuidance("OPPO")
