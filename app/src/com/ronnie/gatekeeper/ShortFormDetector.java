@@ -146,7 +146,7 @@ final class ShortFormDetector {
         }
     }
 
-    static final int MAX_NODES = 1100;
+    static final int MAX_NODES = 700;
     static final int MAX_DEPTH = 24;
     /** Below this many visible nodes a scan proves nothing. */
     static final int MIN_CONCLUSIVE_NODES = 12;

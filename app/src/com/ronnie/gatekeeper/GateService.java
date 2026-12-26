@@ -153,6 +153,11 @@ public class GateService extends AccessibilityService {
     // suppress the Reels/Shorts popup in the other.
     private final long[] suppressReelsUntilMs =
             new long[Prefs.APP_COUNT];
+    // Last explicit Reels/Shorts tab (or Reel) tap per app.
+    // Auto-exit (BACK out of a restored viewer) must never
+    // swallow a deliberate tap: that tap gets the block at once.
+    private final long[] explicitShortFormTapAtMs =
+            new long[Prefs.APP_COUNT];
     // Throttled structure scans (see scheduleShortFormScan).
     private int pendingScanApp = -1;
     private long pendingScanAtMs = Long.MAX_VALUE;
@@ -452,7 +457,7 @@ public class GateService extends AccessibilityService {
                 || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             // Tab selection (Reels/Shorts tab tapped) is a strong
             // navigation signal: foreground proof + urgent scan.
-            onInteractionEvent(pkg, cls);
+            onInteractionEvent(pkg, cls, event);
             if (type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
                 // A long-press may open the small preview window,
                 // which animates in after the event. It is ONLY a
@@ -589,11 +594,62 @@ public class GateService extends AccessibilityService {
      * overlay comes down; if he interacts with the guarded app after
      * an escape/auto-dismiss, the gate/popup returns immediately.
      */
-    private void onInteractionEvent(String pkg, String cls) {
+    private void onInteractionEvent(String pkg, String cls,
+            AccessibilityEvent event) {
         int app = Prefs.appForPackage(pkg);
         if (app >= 0) {
             lastConfirmAtMs = System.currentTimeMillis();
             updateShortForm(app, cls, false);
+            // Pre-emptive tab handling: the click/selection
+            // event's source node names the bottom-nav tab
+            // before the transition finishes. Matching the
+            // popup here is same-frame; waiting for structure
+            // scans of a moving surface took seconds on device
+            // (Reels watchable, Search cover late).
+            int evType = event == null ? -1 : event.getEventType();
+            if ((evType == AccessibilityEvent.TYPE_VIEW_CLICKED
+                    || evType
+                            == AccessibilityEvent.TYPE_VIEW_SELECTED)
+                    && !overlaySuppressed
+                    && pkg.equals(foregroundPkg)) {
+                int tab = tabActionFromEvent(app, event);
+                if (tab == OverlaySafety.TAB_SHORT_FORM) {
+                    explicitShortFormTapAtMs[app] =
+                            lastConfirmAtMs;
+                    if (prefs.hasSession(app)
+                            && !shortFormAllowed(app,
+                                    lastConfirmAtMs)) {
+                        shortForm[app] = true;
+                        suppressReelsUntilMs[app] = 0;
+                        ensureOverlay(app);
+                    }
+                } else if (tab == OverlaySafety.TAB_SEARCH
+                        && app == Prefs.APP_INSTAGRAM) {
+                    if (prefs.hasSession(app)
+                            && !shortFormAllowed(app,
+                                    lastConfirmAtMs)) {
+                        searchGridActive = true;
+                        searchSurfaceActive = true;
+                        searchFocusedActive = false;
+                        searchResultsActive = false;
+                        searchResultsContentActive = false;
+                        searchCoverTopFracState = 0f;
+                        searchContinueActive = false;
+                        searchContinueAtMs = 0;
+                        shortForm[app] = false;
+                        ensureOverlay(app);
+                    }
+                } else if (tab == OverlaySafety.TAB_ALLOWED
+                        && overlayApp == app
+                        && (overlayKind == OVERLAY_REELS
+                                || overlayKind == OVERLAY_SEARCH)) {
+                    shortForm[app] = false;
+                    if (app == Prefs.APP_INSTAGRAM) {
+                        resetSearchState();
+                    }
+                    dismissOverlaySmooth();
+                }
+            }
             // Every tap/scroll/tab-select inside IG/YT while
             // Reels/Shorts are not allowed gets a fast re-check:
             // entering the viewer must be caught immediately.
@@ -674,6 +730,29 @@ public class GateService extends AccessibilityService {
             // never by a class-name hint.
             "preview", "peek",
     };
+
+    /** Structural tab classification from an event's source. */
+    private int tabActionFromEvent(int app,
+                                   AccessibilityEvent event) {
+        AccessibilityNodeInfo src = null;
+        try {
+            src = event.getSource();
+            if (src == null) return OverlaySafety.TAB_NONE;
+            String id = src.getViewIdResourceName();
+            CharSequence descCs = src.getContentDescription();
+            String desc = descCs == null ? ""
+                    : descCs.toString();
+            // Only structural descriptions are even compared;
+            // nothing is stored.
+            return OverlaySafety.tabActionForTap(app, id, desc);
+        } catch (Exception ignored) {
+            return OverlaySafety.TAB_NONE;
+        } finally {
+            if (src != null) {
+                try { src.recycle(); } catch (Exception ignored) {}
+            }
+        }
+    }
 
     private boolean isShortFormClass(int app, String cls) {
         String c = cls.toLowerCase(Locale.US);
@@ -768,11 +847,16 @@ public class GateService extends AccessibilityService {
         }
         long now = System.currentTimeMillis();
         long sinceLast = now - lastScanAtMs[app];
-        // While a Search/Reels popup is up, leaving that surface
-        // must be seen immediately: no minimum interval.
+        // While a Search/Reels popup is up, leaving must be seen
+        // fast — but scanning on EVERY content-change burst with
+        // no floor saturated the main thread and made the popup
+        // animation/buttons lag. 90ms floor: tab taps dismiss
+        // pre-emptively in the same frame anyway, and 90ms is
+        // imperceptible for swipe/back landings.
         long delay = (overlayKind == OVERLAY_REELS
                 || overlayKind == OVERLAY_SEARCH)
-                ? 0 : OverlaySafety.scanDelayMs(debounceMs,
+                ? OverlaySafety.scanDelayMs(0, 90, sinceLast)
+                : OverlaySafety.scanDelayMs(debounceMs,
                         minIntervalMs, sinceLast);
         long at = now + delay;
         if (pendingScanApp == app && pendingScanAtMs <= at) {
@@ -968,18 +1052,27 @@ public class GateService extends AccessibilityService {
                     searchBarBottomFrac = barBottom;
                     searchNavTopFrac = navTop;
                 }
-                if (changed) ensureOverlay(app);
                 if (resultsContentSeen
                         && !shortFormAllowed(app,
                                 System.currentTimeMillis())) {
-                    // Submitted results: go straight to the
-                    // Accounts tab so only IDs show. The partial
-                    // cover below the account row stays as the
-                    // fallback until the tab switch lands.
-                    maybeTapAccountsTab(app);
+                    // Submitted results: Accounts tab NOW, in
+                    // this same scan, before any cover is shown
+                    // — only IDs should ever be seen. The
+                    // partial cover below the account row is
+                    // only the fallback if the tap cannot land.
+                    if (maybeTapAccountsTab(app)) {
+                        searchResultsContentActive = false;
+                        searchGridActive = false;
+                        searchCoverTopFracState = 0f;
+                        if (overlayKind == OVERLAY_SEARCH
+                                && overlayApp == app) {
+                            dismissOverlaySmooth();
+                        }
+                    }
                 } else if (!resultsContentSeen) {
                     lastAccountsTapAtMs = 0;
                 }
+                if (changed) ensureOverlay(app);
             } else if (verdict == 1) {
                 resetSearchState();
             }
@@ -1002,12 +1095,12 @@ public class GateService extends AccessibilityService {
                 // Popup only if he actively re-enters afterwards
                 // or BACK fails to leave the viewer.
                 autoExitAttempts[app]++;
-                suppressReelsUntilMs[app] = nowMs + 1_600;
+                suppressReelsUntilMs[app] = nowMs + 900;
                 performGlobalAction(GLOBAL_ACTION_BACK);
                 handler.postDelayed(() -> {
                     lastScanAtMs[app] = 0;
                     scheduleShortFormScanUrgent(app);
-                }, 900);
+                }, 350);
                 return;
             }
             if (shortForm[app] != was || shortForm[app]) {
@@ -1134,9 +1227,24 @@ public class GateService extends AccessibilityService {
         // asked. Layout containers never carry one.
         String clsLow = cls.toLowerCase(Locale.US);
         String idLow = id.toLowerCase(Locale.US);
+        // Every accessor below is a binder IPC; at hundreds of
+        // nodes per scan on the main thread they were the lag
+        // (popup late, bubbles stuttering, buttons slow). Ask
+        // only what can carry a structural signal: layout
+        // containers never carry a description worth reading,
+        // selected only matters on tabs, focused only on the
+        // search input, bounds only on plausible surfaces.
+        boolean containerCls = clsLow.contains("viewgroup")
+                || clsLow.contains("layout")
+                || clsLow.contains("recyclerview")
+                || clsLow.contains("scrollview")
+                || clsLow.contains("listview")
+                || clsLow.contains("viewpager");
         boolean clickable = false;
-        try { clickable = info.isClickable(); }
-        catch (Exception ignored) {}
+        if (!containerCls) {
+            try { clickable = info.isClickable(); }
+            catch (Exception ignored) {}
+        }
         boolean descWorth = clickable
                 || clsLow.contains("text")
                 || clsLow.contains("image")
@@ -1176,15 +1284,20 @@ public class GateService extends AccessibilityService {
         boolean visible = true;
         boolean selected = false;
         try { visible = info.isVisibleToUser(); } catch (Exception ignored) {}
-        try { selected = info.isSelected(); } catch (Exception ignored) {}
+        if (idLow.contains("tab") || idLow.contains("pivot")) {
+            try { selected = info.isSelected(); }
+            catch (Exception ignored) {}
+        }
         ShortFormDetector.Node node =
                 new ShortFormDetector.Node(id, cls, desc, visible, selected);
-        try { node.focused = info.isFocused(); }
-        catch (Exception ignored) {}
+        if (idLow.contains("search") || clsLow.contains("edittext")) {
+            try { node.focused = info.isFocused(); }
+            catch (Exception ignored) {}
+        }
         // Bounds fractions only for plausible playing surfaces:
         // the preview card is inset, feed video is full-bleed.
-        String clsLow2 = cls.toLowerCase(Locale.US);
-        if (depth <= 7
+        String clsLow2 = clsLow;
+        if (depth <= 3
                 || clsLow2.contains("surfaceview")
                 || clsLow2.contains("textureview")
                 || clsLow2.contains("videoview")
@@ -1228,6 +1341,9 @@ public class GateService extends AccessibilityService {
         }
         if (autoExitAttempts[app] >= 2) return false;
         long anchor = Math.max(enteredAtMs[app], sessionChosenAtMs[app]);
+        // A deliberate Reels/Shorts tap after entering/choosing
+        // is active entry, never a restore: block, don't BACK.
+        if (explicitShortFormTapAtMs[app] > anchor) return false;
         return anchor > 0 && nowMs - anchor < 8_000;
     }
 
@@ -1874,20 +1990,16 @@ public class GateService extends AccessibilityService {
                                 statusInsets.right, statusInsets.bottom},
                         new int[]{navInsets.left, navInsets.top,
                                 navInsets.right, navInsets.bottom});
-                // Gesture areas (bottom home swipe, side back
-                // swipes) extend beyond the bars. The touchable
-                // popup stays out of them; non-touchable scrims
-                // cover them so no content peeks and every
-                // gesture reaches the system untouched.
-                android.graphics.Insets gestureInsets = metrics
-                        .getWindowInsets().getInsetsIgnoringVisibility(
-                                WindowInsets.Type
-                                        .mandatorySystemGestures());
-                barInsets = OverlaySafety.popupInsets(barInsets,
-                        new int[]{gestureInsets.left,
-                                gestureInsets.top,
-                                gestureInsets.right,
-                                gestureInsets.bottom});
+                // Bar insets ONLY define the popup rect.
+                // Unioning mandatorySystemGestures shrank the
+                // popup well inside the bar edges (the gesture
+                // areas are taller/wider than the bars), leaving
+                // a strip of Instagram visible between popup and
+                // nav keys. System edge gestures are monitored
+                // by SystemUI above app/overlay windows, so
+                // home/back swipes still work over the popup;
+                // the bar strips themselves get non-touchable
+                // scrims (see showBarScrims).
                 int realW = 0, realH = 0;
                 try {
                     DisplayMetrics dm = new DisplayMetrics();
@@ -1960,10 +2072,10 @@ public class GateService extends AccessibilityService {
             // below the query/tabs/account row so IDs stay
             // visible and tappable, content below is covered
             // to the nav-bar edge.
-            int topPx = Math.round(b[3]
-                    * Math.min(0.6f, overlayTopFrac));
-            b[1] += topPx;
-            b[3] = Math.max(1, b[3] - topPx);
+            int topPx = OverlaySafety.partialCoverTopPx(
+                    screenH, b[1], overlayTopFrac);
+            b[3] = Math.max(1, b[1] + b[3] - topPx);
+            b[1] = topPx;
         }
         lastScreenW = screenW; lastScreenH = screenH;
         lastInsetL = insetL; lastInsetT = insetT;
@@ -2083,9 +2195,10 @@ public class GateService extends AccessibilityService {
             }
         }
         showBarScrims();
-        // Rich but smooth entrance: fade + content rise/scale
-        // with overshoot, all on hardware layers.
-        root.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // Rich but smooth entrance: short fade + content
+        // rise/scale. No hardware layer on the root (the
+        // background has its own; stacking layers forced a
+        // full-screen offscreen pass every frame).
         root.setSystemUiVisibility(0);
         showSystemBars(root);
         root.setAlpha(0f);
@@ -2100,9 +2213,11 @@ public class GateService extends AccessibilityService {
             content.setScaleX(0.965f);
             content.setScaleY(0.965f);
             content.animate().translationY(0f).scaleX(1f).scaleY(1f)
-                    .setDuration(380)
+                    .setDuration(260)
                     .setInterpolator(new android.view.animation
                             .OvershootInterpolator(1.05f))
+                    .withEndAction(() -> content.setLayerType(
+                            View.LAYER_TYPE_NONE, null))
                     .start();
         }
     }
@@ -2281,6 +2396,38 @@ public class GateService extends AccessibilityService {
         b.setBackground(Ui.gradient(
                 new int[]{theme.primary, theme.secondary}, 26, this));
         return b;
+    }
+
+    /**
+     * Fire on finger-DOWN, not release: Continue to search and
+     * Go back must feel instant. The springy press animation
+     * still plays; the action runs in the same frame as touch.
+     */
+    private void instantTap(final View v, final Runnable action) {
+        v.setClickable(true);
+        final boolean[] fired = {false};
+        v.setOnTouchListener((view, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    fired[0] = false;
+                    view.animate().scaleX(0.96f).scaleY(0.96f)
+                            .setDuration(70).start();
+                    fired[0] = true;
+                    action.run();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    view.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(180)
+                            .setInterpolator(
+                                    new android.view.animation
+                                            .OvershootInterpolator(1.6f))
+                            .start();
+                    return true;
+                default:
+                    return true;
+            }
+        });
     }
 
     private void setEnabled(TextView b, boolean enabled) {
@@ -2716,7 +2863,7 @@ public class GateService extends AccessibilityService {
                 0, Ui.dp(this, 14), 0, 0));
 
         TextView continueBtn = bigButton("Continue to search", theme);
-        Ui.springy(continueBtn, v -> continueToSearch(app));
+        instantTap(continueBtn, () -> continueToSearch(app));
         col.addView(continueBtn, Ui.margins(Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT),
@@ -2726,7 +2873,7 @@ public class GateService extends AccessibilityService {
                 Color.argb(235, 255, 255, 255), true);
         Ui.center(backBtn);
         backBtn.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 6));
-        Ui.springy(backBtn, v -> goBackFromReels());
+        instantTap(backBtn, () -> goBackFromReels());
         col.addView(backBtn);
 
         TextView homeBtn = Ui.text(this, "Go home", 16,
@@ -2758,7 +2905,7 @@ public class GateService extends AccessibilityService {
                     && !searchFocusedActive) {
                 focusInstagramSearch();
             }
-        }, 250);
+        }, 120);
         handler.postDelayed(() -> {
             if (searchContinueActive && overlayRoot == null
                     && isForeground(app)
@@ -2768,7 +2915,7 @@ public class GateService extends AccessibilityService {
             }
             lastScanAtMs[app] = 0;
             scheduleShortFormScanUrgent(app);
-        }, 600);
+        }, 350);
         // After the grace window, if he is back on the unfocused
         // Explore grid, the cover returns (grid Reels stay shut).
         handler.postDelayed(() -> {
@@ -2785,31 +2932,40 @@ public class GateService extends AccessibilityService {
      * Throttled; the partial content cover remains the fallback
      * if the tab cannot be found or tapped.
      */
-    private void maybeTapAccountsTab(final int app) {
+    private boolean maybeTapAccountsTab(final int app) {
         long now = System.currentTimeMillis();
-        if (now - lastAccountsTapAtMs < 3_000) return;
+        if (now - lastAccountsTapAtMs < 700) return false;
         lastAccountsTapAtMs = now;
-        handler.post(() -> {
-            if (!isForeground(app)
-                    || shortFormAllowed(app,
-                            System.currentTimeMillis())) return;
-            if (tapAccountsTab()) {
-                handler.postDelayed(() -> {
-                    lastScanAtMs[app] = 0;
-                    scheduleShortFormScanUrgent(app);
-                }, 350);
-            }
-        });
+        if (!isForeground(app)
+                || shortFormAllowed(app, now)) return false;
+        boolean tapped = tapAccountsTab();
+        // The tab strip may still be laying out on the first
+        // results frame: retry fast, then confirm by scan.
+        for (long delay : new long[]{120, 350}) {
+            handler.postDelayed(() -> {
+                if (!isForeground(app)
+                        || shortFormAllowed(app,
+                                System.currentTimeMillis())) return;
+                if (searchResultsContentActive) {
+                    tapAccountsTab();
+                }
+                lastScanAtMs[app] = 0;
+                scheduleShortFormScanUrgent(app);
+            }, delay);
+        }
+        return tapped;
     }
 
-    private boolean tapAccountsTab() {
+    /** Instagram application-window roots; caller recycles. */
+    private List<AccessibilityNodeInfo> instagramRoots() {
         List<AccessibilityNodeInfo> roots = new ArrayList<>();
         try {
             List<AccessibilityWindowInfo> windows = getWindows();
             if (windows != null) {
                 for (AccessibilityWindowInfo w : windows) {
                     AccessibilityNodeInfo root = null;
-                    try { root = w.getRoot(); } catch (Exception ignored) {}
+                    try { root = w.getRoot(); }
+                    catch (Exception ignored) {}
                     boolean keep = false;
                     if (root != null) {
                         try {
@@ -2817,63 +2973,125 @@ public class GateService extends AccessibilityService {
                             keep = pkg != null && Prefs.APP_PACKAGES[
                                     Prefs.APP_INSTAGRAM]
                                             .equals(pkg.toString())
-                                    && w.getType() == AccessibilityWindowInfo
-                                            .TYPE_APPLICATION;
+                                    && w.getType()
+                                            == AccessibilityWindowInfo
+                                                    .TYPE_APPLICATION;
                         } catch (Exception ignored) {}
                     }
                     if (keep) roots.add(root);
                     else if (root != null) {
-                        try { root.recycle(); } catch (Exception ignored) {}
+                        try { root.recycle(); }
+                        catch (Exception ignored) {}
                     }
                     try { w.recycle(); } catch (Exception ignored) {}
                 }
             }
         } catch (Exception ignored) {}
+        return roots;
+    }
+
+    /** Click node or its nearest clickable ancestor. */
+    private boolean clickNodeOrAncestor(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo target = node;
+        boolean ownTarget = false;
+        try {
+            for (int i = 0; i < 4 && target != null
+                    && !target.isClickable(); i++) {
+                AccessibilityNodeInfo parent = target.getParent();
+                if (ownTarget) {
+                    try { target.recycle(); }
+                    catch (Exception ignored) {}
+                }
+                target = parent;
+                ownTarget = true;
+            }
+            if (target == null) return false;
+            return target.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK);
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (ownTarget && target != null) {
+                try { target.recycle(); }
+                catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private boolean tapAccountsTab() {
+        // Targeted lookup first: findAccessibilityNodeInfosByText
+        // is served from the accessibility cache and lands in
+        // milliseconds, vs a full-tree BFS reading text/desc on
+        // every node (the old "Accounts very slow" path).
+        List<AccessibilityNodeInfo> roots = instagramRoots();
         boolean tapped = false;
+        for (AccessibilityNodeInfo root : roots) {
+            if (!tapped) {
+                List<AccessibilityNodeInfo> hits = null;
+                try {
+                    hits = root.findAccessibilityNodeInfosByText(
+                            "Accounts");
+                } catch (Exception ignored) {}
+                if (hits != null) {
+                    for (AccessibilityNodeInfo hit : hits) {
+                        try {
+                            CharSequence textCs = hit.getText();
+                            CharSequence descCs =
+                                    hit.getContentDescription();
+                            boolean accounts =
+                                    (textCs != null && textCs
+                                            .toString().trim()
+                                            .equalsIgnoreCase(
+                                                    "Accounts"))
+                                    || (descCs != null && descCs
+                                            .toString().trim()
+                                            .equalsIgnoreCase(
+                                                    "Accounts"));
+                            if (accounts && !tapped
+                                    && hit.isVisibleToUser()) {
+                                tapped = clickNodeOrAncestor(hit);
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            try { hit.recycle(); }
+                            catch (Exception ignored) {}
+                        }
+                    }
+                }
+            }
+            try { root.recycle(); } catch (Exception ignored) {}
+        }
+        if (tapped) return true;
+        // Fallback: bounded BFS, label checks only on text-ish
+        // nodes, stops the moment the tab is tapped.
+        roots = instagramRoots();
         for (AccessibilityNodeInfo root : roots) {
             ArrayDeque<AccessibilityNodeInfo> queue =
                     new ArrayDeque<>();
             queue.add(root);
             int visited = 0;
-            while (!queue.isEmpty() && !tapped
-                    && visited < ShortFormDetector.MAX_NODES) {
+            while (!queue.isEmpty() && !tapped && visited < 350) {
                 AccessibilityNodeInfo node = queue.removeFirst();
                 visited++;
                 try {
-                    CharSequence descCs =
-                            node.getContentDescription();
-                    String desc = descCs == null ? ""
-                            : descCs.toString().trim();
-                    boolean accounts = desc.equalsIgnoreCase(
-                            "Accounts");
-                    if (!accounts) {
-                        // Tab label text, compared and discarded.
-                        CharSequence textCs = node.getText();
-                        accounts = textCs != null
-                                && textCs.toString().trim()
-                                        .equalsIgnoreCase("Accounts");
-                    }
-                    if (accounts && node.isVisibleToUser()) {
-                        AccessibilityNodeInfo target = node;
-                        // Tap the clickable ancestor (the tab).
-                        for (int i = 0; i < 4 && target != null
-                                && !target.isClickable(); i++) {
-                            AccessibilityNodeInfo parent =
-                                    target.getParent();
-                            if (target != node) {
-                                try { target.recycle(); }
-                                catch (Exception ignored) {}
-                            }
-                            target = parent;
+                    CharSequence clsCs = node.getClassName();
+                    String cls = clsCs == null ? ""
+                            : clsCs.toString().toLowerCase(Locale.US);
+                    if (cls.contains("text") || cls.contains("button")
+                            || cls.contains("tab")) {
+                        CharSequence descCs =
+                                node.getContentDescription();
+                        boolean accounts = descCs != null && descCs
+                                .toString().trim()
+                                .equalsIgnoreCase("Accounts");
+                        if (!accounts) {
+                            CharSequence textCs = node.getText();
+                            accounts = textCs != null && textCs
+                                    .toString().trim()
+                                    .equalsIgnoreCase("Accounts");
                         }
-                        if (target != null) {
-                            tapped = target.performAction(
-                                    AccessibilityNodeInfo
-                                            .ACTION_CLICK);
-                            if (target != node) {
-                                try { target.recycle(); }
-                                catch (Exception ignored) {}
-                            }
+                        if (accounts && node.isVisibleToUser()) {
+                            tapped = clickNodeOrAncestor(node);
                         }
                     }
                     if (!tapped) {
@@ -2904,70 +3122,82 @@ public class GateService extends AccessibilityService {
 
     /** Tap/focus Instagram's own search field; reads no text. */
     private boolean focusInstagramSearch() {
-        List<AccessibilityNodeInfo> roots = new ArrayList<>();
-        try {
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows != null) {
-                for (AccessibilityWindowInfo w : windows) {
-                    AccessibilityNodeInfo root = null;
-                    try { root = w.getRoot(); } catch (Exception ignored) {}
-                    boolean keep = false;
-                    if (root != null) {
-                        try {
-                            CharSequence pkg = root.getPackageName();
-                            keep = pkg != null && Prefs.APP_PACKAGES[
-                                    Prefs.APP_INSTAGRAM].equals(pkg.toString())
-                                    && w.getType() == AccessibilityWindowInfo
-                                            .TYPE_APPLICATION;
-                        } catch (Exception ignored) {}
+        // Exact-ID targeted lookup first (milliseconds), bounded
+        // BFS only as fallback.
+        String[] ids = {
+                "com.instagram.android:id/action_bar_search_edit_text",
+                "com.instagram.android:id/search_edit_text",
+                "com.instagram.android:id/action_bar_search",
+                "com.instagram.android:id/search_bar",
+                "com.instagram.android:id/search_input",
+        };
+        List<AccessibilityNodeInfo> roots = instagramRoots();
+        boolean done = false;
+        for (AccessibilityNodeInfo root : roots) {
+            for (String id : ids) {
+                if (done) break;
+                List<AccessibilityNodeInfo> hits = null;
+                try {
+                    hits = root
+                            .findAccessibilityNodeInfosByViewId(id);
+                } catch (Exception ignored) {}
+                if (hits == null) continue;
+                for (AccessibilityNodeInfo hit : hits) {
+                    try {
+                        if (!done && hit.isVisibleToUser()) {
+                            done = hit.performAction(
+                                    AccessibilityNodeInfo
+                                            .ACTION_CLICK);
+                            hit.performAction(
+                                    AccessibilityNodeInfo
+                                            .ACTION_FOCUS);
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        try { hit.recycle(); }
+                        catch (Exception ignored) {}
                     }
-                    if (keep) roots.add(root);
-                    else if (root != null) {
-                        try { root.recycle(); } catch (Exception ignored) {}
-                    }
-                    try { w.recycle(); } catch (Exception ignored) {}
                 }
             }
-        } catch (Exception ignored) {}
-        boolean anyDone = false;
+            try { root.recycle(); } catch (Exception ignored) {}
+            if (done) return true;
+        }
+        roots = instagramRoots();
         for (AccessibilityNodeInfo root : roots) {
-            ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+            ArrayDeque<AccessibilityNodeInfo> queue =
+                    new ArrayDeque<>();
             queue.add(root);
             int visited = 0;
-            boolean done = false;
-            while (!queue.isEmpty() && visited < ShortFormDetector.MAX_NODES) {
+            while (!queue.isEmpty() && !done && visited < 350) {
                 AccessibilityNodeInfo node = queue.removeFirst();
                 visited++;
                 try {
                     String id = node.getViewIdResourceName();
                     id = id == null ? "" : id.toLowerCase(Locale.US);
-                    CharSequence clsCs = node.getClassName();
-                    String cls = clsCs == null ? ""
-                            : clsCs.toString().toLowerCase(Locale.US);
-                    CharSequence descCs = node.getContentDescription();
-                    String desc = descCs == null ? ""
-                            : descCs.toString().toLowerCase(Locale.US);
                     boolean searchInput = node.isVisibleToUser()
                             && (id.contains("action_bar_search")
                                     || id.contains("search_edit")
                                     || id.contains("search_input")
-                                    || id.contains("search_bar")
-                                    || (cls.contains("edittext")
-                                            && desc.contains("search")));
-                    if (searchInput && !done) {
+                                    || id.contains("search_bar"));
+                    if (searchInput) {
                         done = node.performAction(
                                 AccessibilityNodeInfo.ACTION_CLICK);
                         node.performAction(
                                 AccessibilityNodeInfo.ACTION_FOCUS);
                     }
-                    for (int i = 0; i < node.getChildCount(); i++) {
-                        AccessibilityNodeInfo child = node.getChild(i);
-                        if (child != null) queue.add(child);
+                    if (!done) {
+                        for (int i = 0;
+                                i < node.getChildCount(); i++) {
+                            AccessibilityNodeInfo child =
+                                    node.getChild(i);
+                            if (child != null) queue.add(child);
+                        }
                     }
                 } catch (Exception ignored) {
                 } finally {
                     if (node != root) {
-                        try { node.recycle(); } catch (Exception ignored) {}
+                        try { node.recycle(); }
+                        catch (Exception ignored) {}
                     }
                 }
             }
@@ -2976,9 +3206,9 @@ public class GateService extends AccessibilityService {
                 catch (Exception ignored) {}
             }
             try { root.recycle(); } catch (Exception ignored) {}
-            if (done) { anyDone = true; break; }
+            if (done) break;
         }
-        return anyDone;
+        return done;
     }
 
     private void showReelsBlock(final int app) {
@@ -3007,7 +3237,7 @@ public class GateService extends AccessibilityService {
                 0, Ui.dp(this, 16), 0, 0));
 
         TextView backBtn = bigButton("Go back", theme);
-        Ui.springy(backBtn, v -> goBackFromReels());
+        instantTap(backBtn, () -> goBackFromReels());
         col.addView(backBtn, Ui.margins(Ui.lp(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT),
@@ -3037,13 +3267,13 @@ public class GateService extends AccessibilityService {
         final int app = overlayApp;
         if (overlayKind == OVERLAY_SEARCH) resetSearchState();
         if (app >= 0) suppressReelsUntilMs[app] =
-                System.currentTimeMillis() + 2_500;
+                System.currentTimeMillis() + 900;
         dismissOverlay();
         if (app >= 0) {
             // Landing surface decides at once: Search re-covers,
             // still-in-Reels re-blocks after suppression. No
             // 2.6s blind window.
-            for (long delay : new long[]{300, 900, 2_600}) {
+            for (long delay : new long[]{120, 450, 1_000}) {
                 handler.postDelayed(() -> {
                     lastScanAtMs[app] = 0;
                     scheduleShortFormScanUrgent(app);

@@ -70,6 +70,66 @@ final class OverlaySafety {
         return BACK_GO_HOME;
     }
 
+    // Pre-emptive tab-tap actions: the click event's source node
+    // names the bottom-nav tab BEFORE the surface transition
+    // finishes, so the popup can match in the same frame instead
+    // of seconds later after structure scans of a moving target.
+    static final int TAB_NONE = 0;
+    static final int TAB_SHORT_FORM = 1;
+    static final int TAB_SEARCH = 2;
+    static final int TAB_ALLOWED = 3;
+
+    /**
+     * Classify a tapped/selected node by view ID (structural
+     * only). Instagram bottom-nav IDs are exact; a profile's own
+     * Reels tab has a different ID and never matches clips_tab.
+     * A tapped Reel ("reel by ..." / reels-player description)
+     * is opening the viewer. YouTube: Shorts tab/pivot only.
+     */
+    static int tabActionForTap(int app, String viewId, String desc) {
+        String id = viewId == null ? "" : viewId.toLowerCase(
+                java.util.Locale.US);
+        int slash = id.lastIndexOf('/');
+        if (slash >= 0) id = id.substring(slash + 1);
+        String d = desc == null ? "" : desc.toLowerCase(
+                java.util.Locale.US).trim();
+        if (app == 0) { // Instagram
+            if (id.equals("clips_tab") || id.equals("reels_tab")
+                    || d.startsWith("reel by")
+                    || d.contains("reels player")) {
+                return TAB_SHORT_FORM;
+            }
+            if (id.equals("search_tab")) return TAB_SEARCH;
+            if (id.equals("feed_tab") || id.equals("profile_tab")
+                    || id.equals("direct_tab")) {
+                return TAB_ALLOWED;
+            }
+            return TAB_NONE;
+        }
+        // YouTube
+        if ((id.contains("shorts")
+                && (id.contains("tab") || id.contains("pivot")
+                        || id.contains("bottom")))
+                || d.contains("shorts player")) {
+            return TAB_SHORT_FORM;
+        }
+        return TAB_NONE;
+    }
+
+    /**
+     * Partial-cover top in pixels. The detector reports the
+     * content top as a fraction of the FULL display height;
+     * the popup rect starts at the status-bar edge, so convert
+     * against the display, not the popup height (converting
+     * against the popup height misplaced the cover edge).
+     */
+    static int partialCoverTopPx(int screenH, int popupTopPx,
+                                 float topFrac) {
+        if (topFrac <= 0f) return popupTopPx;
+        int top = Math.round(screenH * Math.min(0.6f, topFrac));
+        return Math.max(popupTopPx, top);
+    }
+
     /**
      * Watchdog decision, evaluated every WATCHDOG_INTERVAL_MS.
      *
@@ -246,10 +306,13 @@ final class OverlaySafety {
                 Math.max(1, screenH)};
     }
 
-    /** Scrim alpha over system-bar strips: dark enough to hide
-     *  the guarded app, clear enough that nav/status keys drawn
-     *  BELOW overlay windows stay plainly visible. */
-    static final int BAR_SCRIM_ALPHA = 168;
+    /** Scrim alpha over system-bar strips. Overlay windows draw
+     *  ABOVE the status/nav bars, so a fully opaque scrim would
+     *  hide the keys themselves; 214/255 hides the guarded app's
+     *  content behind the bars (a faint ghost at most) while the
+     *  white status/nav keys still show through and every tap /
+     *  swipe passes to the system (scrims are non-touchable). */
+    static final int BAR_SCRIM_ALPHA = 214;
 
     /**
      * System-bar strips NOT covered by the main overlay window.
@@ -303,7 +366,7 @@ final class OverlaySafety {
     }
 
     /** Short overlay fade; content is never staggered in. */
-    static final long OVERLAY_FADE_MS = 240;
+    static final long OVERLAY_FADE_MS = 160;
 
     /** Fade-out when leaving Search/Reels for an allowed
      *  surface. The window stops taking touches immediately;

@@ -9,6 +9,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
@@ -41,22 +42,30 @@ final class Views {
         private final Random rnd = new Random(42);
         private final float[] px, py, pr, ps; // floating motif spots
         private Bitmap cached;
+        private Bitmap glowSprite;
         private int cachedW, cachedH;
         private float touchX = -1, touchY = -1;
         private long startNs;
         private boolean running;
+        // Precomputed once: no dp() / allocation in the draw loop.
+        private final float density;
+        private final float strokePx;
+        private final RectF dst = new RectF();
+        private final Path triPath = new Path();
 
         AnimatedBackground(Context c, Ui.Theme theme) {
             super(c);
             this.theme = theme;
             setLayerType(LAYER_TYPE_HARDWARE, null);
-            int n = 20;
+            density = c.getResources().getDisplayMetrics().density;
+            strokePx = 2f * density;
+            int n = 14;
             px = new float[n]; py = new float[n];
             pr = new float[n]; ps = new float[n];
             for (int i = 0; i < n; i++) {
                 px[i] = rnd.nextFloat();
                 py[i] = rnd.nextFloat();
-                pr[i] = 7 + rnd.nextFloat() * 26;
+                pr[i] = (7 + rnd.nextFloat() * 26) * density;
                 ps[i] = 0.008f + rnd.nextFloat() * 0.02f; // rise /sec
             }
         }
@@ -74,6 +83,9 @@ final class Views {
         @Override protected void onDetachedFromWindow() {
             running = false;
             if (cached != null) { cached.recycle(); cached = null; }
+            if (glowSprite != null) {
+                glowSprite.recycle(); glowSprite = null;
+            }
             cachedW = cachedH = 0;
             super.onDetachedFromWindow();
         }
@@ -88,7 +100,10 @@ final class Views {
         }
 
         private void renderCache(int w, int h) {
-            int bw = Math.max(1, w / 2), bh = Math.max(1, h / 2);
+            // Quarter-resolution gradient: it is a soft wash, the
+            // upscale is invisible, and the texture upload / fill
+            // cost per frame drops 4x vs half-resolution.
+            int bw = Math.max(1, w / 4), bh = Math.max(1, h / 4);
             Bitmap bmp = Bitmap.createBitmap(bw, bh,
                     Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bmp);
@@ -107,12 +122,30 @@ final class Views {
             paint.setShader(null);
             if (cached != null) cached.recycle();
             cached = bmp;
+            // One radial-glow sprite, tinted per orb at draw time
+            // via paint alpha/color filter-free alpha only: no
+            // RadialGradient allocation per orb per frame.
+            if (glowSprite == null) {
+                int gs = 128;
+                glowSprite = Bitmap.createBitmap(gs, gs,
+                        Bitmap.Config.ARGB_8888);
+                Canvas gc = new Canvas(glowSprite);
+                Paint gp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                gp.setShader(new RadialGradient(gs / 2f, gs / 2f,
+                        gs / 2f,
+                        Color.argb(110, 255, 255, 255),
+                        Color.argb(0, 255, 255, 255),
+                        Shader.TileMode.CLAMP));
+                gc.drawCircle(gs / 2f, gs / 2f, gs / 2f, gp);
+            }
         }
 
-        // Rich motion, cheap frames: cached gradient bitmap with a
-        // slow Ken-Burns drift, 3 moving glow orbs, 20 rising
-        // rings/triangles, finger glow. No per-frame gradient
-        // rebuilds, no layout, hardware layer, vsync-driven.
+        // Rich motion, cheap frames: cached gradient (translated
+        // a few px, never re-scaled), 3 glow sprites, 14 rising
+        // rings/triangles, finger glow. Zero allocation, zero
+        // dp() calls, hardware layer, vsync-driven. The scan
+        // thread work that used to starve this loop is cut in
+        // GateService (targeted lookups + leaner snapshots).
         @Override protected void onDraw(Canvas canvas) {
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) return;
@@ -121,70 +154,58 @@ final class Views {
                 renderCache(w, h);
             }
             float t = (System.nanoTime() - startNs) / 1_000_000_000f;
-            float drift = (float) Math.sin(t * 0.22) * 0.03f;
-            float scale = 1.10f + (float) Math.sin(t * 0.16) * 0.035f;
-            float dw = w * scale, dh = h * scale;
-            float left = (w - dw) / 2f + drift * w;
-            float top = (h - dh) / 2f - drift * h * 0.6f;
-            canvas.drawBitmap(cached, null,
-                    new RectF(left, top, left + dw, top + dh), paint);
+            float driftX = (float) Math.sin(t * 0.22) * 10f * density;
+            float driftY = (float) Math.cos(t * 0.17) * 8f * density;
+            float pad = 14f * density;
+            dst.set(-pad + driftX, -pad + driftY,
+                    w + pad + driftX, h + pad + driftY);
+            canvas.drawBitmap(cached, null, dst, paint);
 
-            // Moving glow orbs (theme colors).
-            shapePaint.setStyle(Paint.Style.FILL);
-            for (int i = 0; i < 3; i++) {
-                float gx = w * (0.22f + 0.28f * i
-                        + 0.10f * (float) Math.sin(t * 0.35 + i * 2.1));
-                float gy = h * (0.20f + 0.28f * i
-                        + 0.08f * (float) Math.cos(t * 0.28 + i * 1.7));
-                float gr = w * (0.30f + 0.07f * i);
-                int col = theme.gradient[(i * 2 + 1)
-                        % theme.gradient.length];
-                shapePaint.setShader(new RadialGradient(gx, gy, gr,
-                        Color.argb(96, Color.red(col), Color.green(col),
-                                Color.blue(col)),
-                        Color.argb(0, Color.red(col), Color.green(col),
-                                Color.blue(col)),
-                        Shader.TileMode.CLAMP));
-                canvas.drawCircle(gx, gy, gr, shapePaint);
+            // Moving glow orbs (pre-rendered sprite).
+            if (glowSprite != null) {
+                for (int i = 0; i < 3; i++) {
+                    float gx = w * (0.22f + 0.28f * i
+                            + 0.10f * (float) Math.sin(t * 0.35 + i * 2.1));
+                    float gy = h * (0.20f + 0.28f * i
+                            + 0.08f * (float) Math.cos(t * 0.28 + i * 1.7));
+                    float gr = w * (0.30f + 0.07f * i);
+                    dst.set(gx - gr, gy - gr, gx + gr, gy + gr);
+                    canvas.drawBitmap(glowSprite, null, dst, paint);
+                }
             }
-            shapePaint.setShader(null);
 
             // Rising rings / play triangles with soft pulse.
             shapePaint.setStyle(Paint.Style.STROKE);
-            shapePaint.setStrokeWidth(Ui.dp(getContext(), 2));
+            shapePaint.setStrokeWidth(strokePx);
             for (int i = 0; i < px.length; i++) {
                 float fy = py[i] - (t * ps[i]) % 1.15f;
                 if (fy < -0.08f) fy += 1.15f;
                 float cxp = (px[i]
                         + 0.015f * (float) Math.sin(t * 0.6 + i)) * w;
                 float cyp = fy * h;
-                float r = Ui.dp(getContext(), pr[i])
+                float r = pr[i]
                         * (1f + 0.12f * (float) Math.sin(t * 1.3 + i * 1.9));
                 int alpha = 34 + (int) (26
                         * (0.5f + 0.5f * Math.sin(t * 1.1 + i * 2.3)));
                 shapePaint.setColor(Color.argb(alpha, 255, 255, 255));
                 if (theme.playMotifs) {
-                    Path tri = new Path();
-                    tri.moveTo(cxp - r * 0.6f, cyp - r);
-                    tri.lineTo(cxp - r * 0.6f, cyp + r);
-                    tri.lineTo(cxp + r, cyp);
-                    tri.close();
-                    canvas.drawPath(tri, shapePaint);
+                    triPath.reset();
+                    triPath.moveTo(cxp - r * 0.6f, cyp - r);
+                    triPath.lineTo(cxp - r * 0.6f, cyp + r);
+                    triPath.lineTo(cxp + r, cyp);
+                    triPath.close();
+                    canvas.drawPath(triPath, shapePaint);
                 } else {
                     canvas.drawCircle(cxp, cyp, r, shapePaint);
                 }
             }
 
-            // Finger glow.
-            if (touchX >= 0) {
-                float gr = Ui.dp(getContext(), 130);
-                shapePaint.setStyle(Paint.Style.FILL);
-                shapePaint.setShader(new RadialGradient(touchX, touchY, gr,
-                        Color.argb(70, 255, 255, 255),
-                        Color.argb(0, 255, 255, 255),
-                        Shader.TileMode.CLAMP));
-                canvas.drawCircle(touchX, touchY, gr, shapePaint);
-                shapePaint.setShader(null);
+            // Finger glow (same sprite).
+            if (touchX >= 0 && glowSprite != null) {
+                float gr = 130f * density;
+                dst.set(touchX - gr, touchY - gr,
+                        touchX + gr, touchY + gr);
+                canvas.drawBitmap(glowSprite, null, dst, paint);
             }
             if (running && isShown()) postInvalidateOnAnimation();
         }

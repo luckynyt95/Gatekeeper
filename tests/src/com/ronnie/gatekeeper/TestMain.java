@@ -2421,6 +2421,57 @@ public class TestMain {
             check("no gesture insets = bar insets",
                     OverlaySafety.popupInsets(
                             new int[]{0, 82, 0, 89}, null)[3] == 89);
+            // Pre-emptive tab taps: source node ID classifies
+            // in the same frame, before any structure scan.
+            eq("tap reels tab blocks",
+                    OverlaySafety.tabActionForTap(IG,
+                            "com.instagram.android:id/clips_tab",
+                            "reels"),
+                    OverlaySafety.TAB_SHORT_FORM);
+            eq("tap search tab covers",
+                    OverlaySafety.tabActionForTap(IG,
+                            "com.instagram.android:id/search_tab",
+                            "search and explore"),
+                    OverlaySafety.TAB_SEARCH);
+            eq("tap feed tab allowed",
+                    OverlaySafety.tabActionForTap(IG,
+                            "com.instagram.android:id/feed_tab",
+                            "home"),
+                    OverlaySafety.TAB_ALLOWED);
+            eq("tap profile tab allowed",
+                    OverlaySafety.tabActionForTap(IG,
+                            "com.instagram.android:id/profile_tab",
+                            "profile"),
+                    OverlaySafety.TAB_ALLOWED);
+            eq("profile reels tab not bottom nav",
+                    OverlaySafety.tabActionForTap(IG,
+                            "com.instagram.android:id/profile_clips_tab",
+                            "reels"),
+                    OverlaySafety.TAB_NONE);
+            eq("tap reel opens viewer",
+                    OverlaySafety.tabActionForTap(IG, "",
+                            "reel by someone"),
+                    OverlaySafety.TAB_SHORT_FORM);
+            eq("tap photo nothing",
+                    OverlaySafety.tabActionForTap(IG,
+                            "com.instagram.android:id/image_preview",
+                            "photo"),
+                    OverlaySafety.TAB_NONE);
+            eq("tap shorts tab blocks",
+                    OverlaySafety.tabActionForTap(YT,
+                            "com.google.android.youtube:id/shorts_tab",
+                            "shorts"),
+                    OverlaySafety.TAB_SHORT_FORM);
+            // Partial cover top converts against full display.
+            eq("partial cover top exact",
+                    OverlaySafety.partialCoverTopPx(2400, 80, 0.25f),
+                    600);
+            eq("partial cover full when frac 0",
+                    OverlaySafety.partialCoverTopPx(2400, 80, 0f),
+                    80);
+            check("scrim hides content, keys show",
+                    OverlaySafety.BAR_SCRIM_ALPHA >= 200
+                            && OverlaySafety.BAR_SCRIM_ALPHA < 240);
             check("fade-out smooth but immediate",
                     OverlaySafety.OVERLAY_FADE_OUT_MS >= 100
                             && OverlaySafety.OVERLAY_FADE_OUT_MS <= 220);

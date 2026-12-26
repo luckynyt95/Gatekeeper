@@ -2,7 +2,7 @@
 
 Audited 18 Dec 2026. Nothing submitted, no account created, nothing paid.
 Package: `com.ronnie.gatekeeper` (permanent once published — cannot change).
-Current release: v1.9, versionCode 51, minSdk 26 (Android 8+), no internet permission; battery-exemption, notification and display-over-other-apps permissions, no permanent notification.
+Current release: v1.9, versionCode 53, minSdk 26 (Android 8+), no internet permission; battery-exemption, notification and display-over-other-apps permissions, no permanent notification.
 
 ## Ready ✅
 
