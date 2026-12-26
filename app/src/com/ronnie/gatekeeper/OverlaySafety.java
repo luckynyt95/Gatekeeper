@@ -183,6 +183,52 @@ final class OverlaySafety {
      * @param nav    {l,t,r,b} navigation-bar insets
      * @return {l,t,r,b} bar-only insets
      */
+    /**
+     * Main popup insets: system bars AND gesture areas. The
+     * touchable popup must never sit in the bottom home-gesture
+     * strip or the left/right back-gesture edges, or gesture
+     * navigation fights the popup (swipes land on it instead of
+     * the system). Those strips get non-touchable scrims
+     * instead: content hidden, gestures pass straight through.
+     * @return {l,t,r,b} max of bar and gesture insets per side
+     */
+    static int[] popupInsets(int[] bar, int[] gesture) {
+        int[] out = new int[4];
+        for (int i = 0; i < 4; i++) {
+            int a = bar != null && i < bar.length ? bar[i] : 0;
+            int b = gesture != null && i < gesture.length
+                    ? gesture[i] : 0;
+            out[i] = Math.max(0, Math.max(a, b));
+        }
+        return out;
+    }
+
+    /**
+     * Non-touchable scrim strips covering everything on screen
+     * OUTSIDE the main popup rect (bar + gesture strips), so
+     * popup + scrims tile the display with no uncovered gap
+     * while every gesture area stays system-owned.
+     * @return list of {x,y,width,height}
+     */
+    static java.util.List<int[]> scrimStripsAround(
+            int screenW, int screenH, int[] main) {
+        java.util.List<int[]> out = new java.util.ArrayList<>();
+        int w = Math.max(1, screenW), h = Math.max(1, screenH);
+        int x = clamp(main[0], 0, w - 1);
+        int y = clamp(main[1], 0, h - 1);
+        int mw = clamp(main[2], 1, w - x);
+        int mh = clamp(main[3], 1, h - y);
+        if (y > 0) out.add(new int[]{0, 0, w, y});
+        if (y + mh < h) {
+            out.add(new int[]{0, y + mh, w, h - y - mh});
+        }
+        if (x > 0) out.add(new int[]{0, y, x, mh});
+        if (x + mw < w) {
+            out.add(new int[]{x + mw, y, w - x - mw, mh});
+        }
+        return out;
+    }
+
     static int[] barOnlyInsets(int[] status, int[] nav) {
         int[] out = new int[4];
         for (int i = 0; i < 4; i++) {

@@ -137,6 +137,7 @@ public class GateService extends AccessibilityService {
     private final java.util.List<View> barScrims = new ArrayList<>();
     private int lastScreenW, lastScreenH;
     private int lastInsetL, lastInsetT, lastInsetR, lastInsetB;
+    private int[] lastMainBounds; // popup rect; scrims tile rest
     // NOTE (1.4): simple and native, like Instagram. The
     // overlay window fills the whole screen exactly up to
     // the real system bar edges (exact insets, no added
@@ -1873,6 +1874,20 @@ public class GateService extends AccessibilityService {
                                 statusInsets.right, statusInsets.bottom},
                         new int[]{navInsets.left, navInsets.top,
                                 navInsets.right, navInsets.bottom});
+                // Gesture areas (bottom home swipe, side back
+                // swipes) extend beyond the bars. The touchable
+                // popup stays out of them; non-touchable scrims
+                // cover them so no content peeks and every
+                // gesture reaches the system untouched.
+                android.graphics.Insets gestureInsets = metrics
+                        .getWindowInsets().getInsetsIgnoringVisibility(
+                                WindowInsets.Type
+                                        .mandatorySystemGestures());
+                barInsets = OverlaySafety.popupInsets(barInsets,
+                        new int[]{gestureInsets.left,
+                                gestureInsets.top,
+                                gestureInsets.right,
+                                gestureInsets.bottom});
                 int realW = 0, realH = 0;
                 try {
                     DisplayMetrics dm = new DisplayMetrics();
@@ -1936,6 +1951,10 @@ public class GateService extends AccessibilityService {
         // and no grid strip peeks out.
         int[] b = OverlaySafety.computeBounds(screenW, screenH,
                 insetL, insetT, insetR, insetB);
+        // Scrims tile around the FULL popup rect (bar/gesture
+        // strips only): a partial results cover deliberately
+        // leaves the account row above it clear, unscrimmed.
+        lastMainBounds = b.clone();
         if (overlayTopFrac > 0f) {
             // Partial cover (submitted search results): starts
             // below the query/tabs/account row so IDs stay
@@ -2100,9 +2119,14 @@ public class GateService extends AccessibilityService {
         boolean canDraw = false;
         try { canDraw = Settings.canDrawOverlays(this); }
         catch (Exception ignored) {}
-        for (int[] strip : OverlaySafety.barScrimStrips(
-                lastScreenW, lastScreenH,
-                lastInsetL, lastInsetT, lastInsetR, lastInsetB)) {
+        java.util.List<int[]> strips = lastMainBounds != null
+                ? OverlaySafety.scrimStripsAround(
+                        lastScreenW, lastScreenH, lastMainBounds)
+                : OverlaySafety.barScrimStrips(
+                        lastScreenW, lastScreenH,
+                        lastInsetL, lastInsetT,
+                        lastInsetR, lastInsetB);
+        for (int[] strip : strips) {
             View scrim = new View(this);
             scrim.setBackgroundColor(Color.argb(
                     OverlaySafety.BAR_SCRIM_ALPHA, 10, 8, 22));

@@ -2397,6 +2397,30 @@ public class TestMain {
             check("profile page never covered",
                     !ShortFormDetector.scanResult(IG,
                             profilePage, false).searchGrid);
+            // Gesture navigation: popup stays out of bottom
+            // home-gesture and side back-gesture areas; scrims
+            // tile the rest with no gap.
+            int[] popIn = OverlaySafety.popupInsets(
+                    new int[]{0, 82, 0, 30},
+                    new int[]{48, 0, 48, 90});
+            check("gesture insets win per side",
+                    popIn[0] == 48 && popIn[1] == 82
+                            && popIn[2] == 48 && popIn[3] == 90);
+            int[] gMain = OverlaySafety.computeBounds(
+                    1080, 2400, popIn[0], popIn[1],
+                    popIn[2], popIn[3]);
+            long gArea = (long) gMain[2] * gMain[3];
+            for (int[] strip : OverlaySafety.scrimStripsAround(
+                    1080, 2400, gMain)) {
+                gArea += (long) strip[2] * strip[3];
+            }
+            check("gesture popup+scrims tile display",
+                    gArea == 1080L * 2400L
+                            && gMain[0] == 48
+                            && gMain[1] + gMain[3] == 2400 - 90);
+            check("no gesture insets = bar insets",
+                    OverlaySafety.popupInsets(
+                            new int[]{0, 82, 0, 89}, null)[3] == 89);
             check("fade-out smooth but immediate",
                     OverlaySafety.OVERLAY_FADE_OUT_MS >= 100
                             && OverlaySafety.OVERLAY_FADE_OUT_MS <= 220);
